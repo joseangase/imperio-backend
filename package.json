@@ -4,11 +4,13 @@
   "description": "Backend de Imperio de Bares: cuentas (email+consentimiento RGPD), guardado de partida, ranking mundial/por país y clanes. Portable PC ↔ servidor externo.",
   "type": "module",
   "main": "src/server.js",
-  "engines": { "node": ">=22.5.0" },
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "scripts": {
     "start": "node --experimental-sqlite src/server.js",
     "dev": "node --experimental-sqlite --watch src/server.js",
-    "smoke": "node --experimental-sqlite test/smoke.mjs"
+    "smoke": "node --experimental-sqlite test/smoke.mjs && node test/ciudad.mjs"
   },
   "license": "MIT",
   "dependencies": {
