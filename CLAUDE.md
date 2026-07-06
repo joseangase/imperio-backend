@@ -22,6 +22,24 @@ que ahora también corre automáticamente en GitHub, no solo cuando alguien se a
 en local.
 
 ## Estructura
+- `web/` — **el juego (frontend), ahora versionado AQUÍ** (antes vivía suelto en ~/Downloads;
+  esa copia quedó congelada el 2026-07-06 y ya no se actualiza). `imperio-de-bares.html` sigue
+  abriéndose solo con doble clic; servido por http además es PWA instalable y jugable offline
+  (`manifest.json` + `sw.js` — al cambiar el juego hay que subir `VERSION` en sw.js).
+  `monetizacion.js` y `notificaciones.js` son las capas de plataforma: el juego solo usa sus
+  interfaces; los SDKs reales (AdMob/Billing/StoreKit/FCM) se enchufarán dentro de esos
+  archivos sin tocar el juego. Iconos/splash PLACEHOLDER en `web/iconos|splash`
+  (regenerables con `node scripts/generar-iconos.mjs`).
+- `app-nativa/` — envoltorio Capacitor (Android/iOS) aparte, con sus propias dependencias.
+  `npm run sincronizar` copia `web/` a `www/` y hace `cap sync`. appId placeholder
+  `com.CAMBIAME.imperiodebares`. Pasos del dueño en `EMPAQUETADO.md`.
+- `config/remota.json` — config remota servida por `GET /api/config` (flags de features +
+  balance), releída en cada petición: editar+guardar = cambio en caliente sin reiniciar.
+  El juego lleva los mismos valores como fallback (constante `CFG`). ⚠️ `boostMult` está
+  espejado en `MULT_BOOST_MAX` de economySim.js (lógica duplicada, cambiar los dos).
+- `HANDOFF-PUBLICACION.md` — qué quedó hecho en la rama feature/publicacion, cómo probarlo,
+  y los pendientes que dependen del dueño (cuentas, claves, dinero).
+- `docs/` — borrador de política de privacidad y checklist de ficha de tienda.
 - `src/config.js` — configuración por variables de entorno (.env).
 - `src/db.js` — TODA la lógica de datos (esquema + consultas). Migrar a Postgres = tocar solo este archivo.
 - `src/lib/economySim.js` — recalcula/acota cuánto puede haber ganado un jugador a partir de su
@@ -209,9 +227,12 @@ en local.
     añadir `<script src="i18n/xx.js">` en el HTML, y sumar `'xx'` a `IDIOMAS_DISPONIBLES`. Nada más.
 
 ## Próximas tareas (por prioridad)
-1. Retomar el tutorial de onboarding cuando la estética del juego esté decidida.
-2. Preparar despliegue seguro (HTTPS, Cloudflare Tunnel) y backups del archivo `data/imperio.db`.
-3. Más adelante: Postgres para escala; notificaciones push; recuperación de contraseña por email.
+1. El dueño: push a GitHub y revisar/fusionar la rama `feature/publicacion`
+   (ver `HANDOFF-PUBLICACION.md`, lista de pendientes ordenada).
+2. Retomar el tutorial de onboarding cuando la estética del juego esté decidida.
+3. Preparar despliegue seguro (HTTPS, Cloudflare Tunnel) y backups del archivo `data/imperio.db`.
+4. Más adelante: Postgres para escala; push real (FCM); recuperación de contraseña por email;
+   monetización real (AdMob/Billing/StoreKit — TODOs en `web/monetizacion.js`).
 
 ## Cumplimiento
 Guardamos emails → hay que tener política de privacidad y almacenamiento seguro. Endpoints de derechos
