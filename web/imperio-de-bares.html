@@ -25,8 +25,12 @@
      reales de mañana se enchufan dentro de esos archivos sin tocar el juego. -->
 <script src="monetizacion.js"></script>
 <script src="notificaciones.js"></script>
-<!-- Modelo de ciudad (lógica pura, compartida con los tests de Node — ver ARQUITECTURA-CIUDAD.md) -->
+<!-- Motor de ciudad (ver ARQUITECTURA-CIUDAD.md): modelo (lógica pura, compartida con los tests
+     de Node), efectos reutilizables, y proveedor de arte INTERCAMBIABLE (para pasar a un tileset
+     mañana solo se sustituye ciudad-arte.js por otro con el mismo contrato). -->
 <script src="ciudad-modelo.js"></script>
+<script src="efectos.js"></script>
+<script src="ciudad-arte.js"></script>
 <style>
   :root{
     /* Interfaz (paleta existente, sin cambios) */
@@ -328,7 +332,7 @@ const DEF_BARES=[];
 for(let i=0;i<N_BARES;i++) DEF_BARES.push({ nombre:NOMBRES[i], color:PALETA[i%PALETA.length],
   abierto:i===0, traspaso:TRASPASO[i], base:i+1, tema:0, ups:upsDe(i),
   x:0,y:0,w:BW,h:BH,doorX:0,entrada:{x:0,y:0},
-  humo:{particulas:[],acumulador:Math.random()*900}, toldoFase:Math.random()*1000 });
+  humo:Efectos.crearFuenteHumo(), toldoFase:Math.random()*1000 });
 
 let mapaActual=CiudadModelo.crearMapaPorDefecto();
 
@@ -450,14 +454,8 @@ function tickEconomia(dt){ acumSeg+=dt;
 
 /* ---------- DIBUJO (mundo) ---------- */
 const cv=$('lienzo'), ctx=cv.getContext('2d'); ctx.imageSmoothingEnabled=false;
-function oscurecer(hex,f){ const n=parseInt(hex.slice(1),16);
-  return `rgb(${Math.round(((n>>16)&255)*f)},${Math.round(((n>>8)&255)*f)},${Math.round((n&255)*f)})`; }
-function mezclarColor(hexA,hexB,t){ const a=parseInt(hexA.slice(1),16), b=parseInt(hexB.slice(1),16);
-  const ar=(a>>16)&255, ag=(a>>8)&255, az=a&255, br=(b>>16)&255, bg=(b>>8)&255, bz=b&255;
-  return `rgb(${Math.round(ar+(br-ar)*t)},${Math.round(ag+(bg-ag)*t)},${Math.round(az+(bz-az)*t)})`; }
-// Un bar cerrado conserva su color de identidad pero "apagado": se mezcla hacia un marrón cálido
-// oscuro (nunca hacia gris frío) — ESTETICA.md §2/§5 + decisión del dueño sobre bares cerrados.
-function apagar(hex){ return mezclarColor(hex,'#3a2f24',.6); }
+// Helpers de efectos/color: viven en efectos.js (módulo reutilizable) — aquí solo alias.
+const {oscurecer, pulso, resplandor, actualizarHumo, dibujarHumo, dibujarPersona}=Efectos;
 function fmt(n){ n=Math.floor(n); if(n<1000)return ''+n;
   if(n<1e6)return (n/1000).toFixed(n<1e4?1:0).replace('.0','')+'k';
   if(n<1e9)return (n/1e6).toFixed(1).replace('.0','')+'M';
@@ -466,36 +464,11 @@ function camara(){ let cx=jugador.px-(VW*TILE)/2+TILE/2, cy=jugador.py-(VH*TILE)
   cx=Math.max(0,Math.min(cx,ANCHO*TILE-VW*TILE)); cy=Math.max(0,Math.min(cy,ALTO*TILE-VH*TILE)); return {cx,cy}; }
 /* La acera ya no se deriva: es terreno explícito ('c') en mapaActual — el editor la pinta. */
 
-/* ---------- EFECTOS (funciones reutilizables — la fase de interiores de bar las reutilizará) ----------
-   Nada de lógica de juego aquí dentro: solo helpers genéricos de dibujo/animación. */
-function pulso(t,periodoMs){ return (Math.sin((t/periodoMs)*Math.PI*2)+1)/2; } // oscilación suave 0..1
-function hexConAlpha(hex,a){ const n=parseInt(hex.slice(1),16); return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${a})`; }
-function resplandor(g,x,y,radio,color,intensidad){ if(intensidad<=0) return;
-  const grad=g.createRadialGradient(x,y,0,x,y,radio);
-  grad.addColorStop(0,hexConAlpha(color,intensidad)); grad.addColorStop(1,hexConAlpha(color,0));
-  g.fillStyle=grad; g.beginPath(); g.arc(x,y,radio,0,Math.PI*2); g.fill(); }
-// Humo: una "fuente" es un objeto {particulas,acumulador} propio de quien lo emite (cada bar
-// abierto tiene el suyo — ver construirCiudad). Reutilizable por cualquier emisor futuro.
-function actualizarHumo(fuente,dt){ fuente.acumulador+=dt;
-  if(fuente.acumulador>950){ fuente.acumulador=0; fuente.particulas.push({dx:(Math.random()-.5)*4,edad:0,vida:2000+Math.random()*700}); }
-  if(fuente.particulas.length){ fuente.particulas.forEach(p=>p.edad+=dt); fuente.particulas=fuente.particulas.filter(p=>p.edad<p.vida); } }
-function dibujarHumo(g,fuente,x,y){ fuente.particulas.forEach(p=>{ const t=p.edad/p.vida, alpha=(1-t)*.3;
-  if(alpha<=0) return; g.fillStyle=`rgba(210,206,198,${alpha.toFixed(3)})`;
-  g.beginPath(); g.arc(x+p.dx*(1+t*2), y-t*24, 3+t*5, 0, Math.PI*2); g.fill(); }); }
-// Ciclo día/noche: ~5 min por vuelta (CICLO_MS), curva suave (nunca un corte brusco). `n` (tecla
-// de debug, ver ENTRADAS) multiplica la velocidad para probarlo rápido sin esperar 5 minutos.
+/* EFECTOS: viven en efectos.js (reutilizables por la fase de interiores). Aquí solo queda el
+   reloj del ciclo día/noche, que es estado del JUEGO, no un helper genérico. `n` (tecla de
+   debug, ver ENTRADAS) multiplica la velocidad para probarlo sin esperar 5 minutos. */
 const CICLO_MS=5*60*1000; let reloj=0, cicloVelocidad=1;
 function cicloDiaNoche(msTotal){ const fase=(msTotal%CICLO_MS)/CICLO_MS; return (1-Math.cos(fase*Math.PI*2))/2; }
-// Dibuja a CUALQUIER persona (jugador o peatón decorativo) con la misma silueta — reutilizable.
-function dibujarPersona(g,jx,jy,S,mirando,bob){ jy+=bob||0;
-  g.fillStyle='rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(jx+TILE/2,jy+TILE-3,10,4,0,0,7); g.fill();
-  g.fillStyle='#2a2320'; g.fillRect(jx+10,jy+26,4,4); g.fillRect(jx+18,jy+26,4,4);
-  g.fillStyle=S.delantal; g.fillRect(jx+8,jy+16,16,12);
-  g.fillStyle=S.camisa; g.fillRect(jx+8,jy+13,16,5);
-  const up=mirando==='up'; g.fillStyle=up?S.pelo:S.piel; g.fillRect(jx+10,jy+4,12,10);
-  g.fillStyle=S.pelo; g.fillRect(jx+9,jy+3,14,4);
-  if(!up){ g.fillStyle='#2a2320'; const oj={down:[[12,10],[18,10]],left:[[11,10]],right:[[17,10]]}[mirando]||[];
-    for(const [ox,oy] of oj) g.fillRect(jx+ox,jy+oy,3,3); } }
 
 /* ---------- CACHÉ DE CIUDAD (rendimiento) ----------
    Todo lo ESTÁTICO (suelo, edificios, casas, mobiliario) se pinta UNA vez en un canvas offscreen;
@@ -503,64 +476,24 @@ function dibujarPersona(g,jx,jy,S,mirando,bob){ jy+=bob||0;
    Se reconstruye entera cuando cambia qué bares están abiertos (barato en tiempo: 20-30 edificios,
    nunca por frame) — ver aplicarEstado()/hacerReforma()/compra de traspaso. */
 let cacheCiudad=null, ctxCache=null;
-function dibujarSueloCache(){ for(let y=0;y<ALTO;y++) for(let x=0;x<ANCHO;x++){
-  const sx=x*TILE, sy=y*TILE, c=mapa[y][x], ch=mapaActual.terreno[y][x], par=(x+y)%2===0;
-  // Suelo base: sale del TERRENO del modelo (no del código de tile: un árbol/banco/farola se
-  // apoya sobre el terreno que tenga debajo, sea césped, acera o asfalto).
-  if(ch==='a'){ ctxCache.fillStyle=par?COL.asfalto:COL.asfalto2; ctxCache.fillRect(sx,sy,TILE,TILE); }
-  else if(ch==='c'){ ctxCache.fillStyle=COL.acera; ctxCache.fillRect(sx,sy,TILE,TILE); }
-  else if(ch==='p'){ ctxCache.fillStyle=par?COL.plaza:COL.plaza2; ctxCache.fillRect(sx,sy,TILE,TILE); }
-  else{ ctxCache.fillStyle=par?COL.cesped:COL.cesped2; ctxCache.fillRect(sx,sy,TILE,TILE);
-    if((x*7+y*13)%5===0){ ctxCache.fillStyle='rgba(255,255,255,.05)'; ctxCache.fillRect(sx+6,sy+8,3,3);} }
-  if(c===2){ ctxCache.fillStyle=COL.tronco; ctxCache.fillRect(sx+TILE/2-3,sy+16,6,12);
-    ctxCache.fillStyle=COL.arbolT; ctxCache.beginPath(); ctxCache.arc(sx+TILE/2,sy+13,13,0,7); ctxCache.fill();
-    ctxCache.fillStyle=COL.arbol; ctxCache.beginPath(); ctxCache.arc(sx+TILE/2-2,sy+11,9,0,7); ctxCache.fill(); }
-  if(c===4){ ctxCache.fillStyle=COL.farola; ctxCache.fillRect(sx+TILE/2-2,sy+6,4,22); } } } // la luz (noche) se dibuja aparte, cada frame
-function dibujarBancoCache(b){ const x=b.x*TILE, y=b.y*TILE;
-  ctxCache.fillStyle='rgba(0,0,0,.2)'; ctxCache.fillRect(x+3,y+24,26,4);
-  ctxCache.fillStyle=COL.tronco; ctxCache.fillRect(x+2,y+14,28,5); ctxCache.fillRect(x+4,y+19,3,8); ctxCache.fillRect(x+25,y+19,3,8); }
-function dibujarMacetaCache(m){ const x=m.x*TILE, y=m.y*TILE;
-  ctxCache.fillStyle=COL.tejado[0]; ctxCache.beginPath(); ctxCache.moveTo(x+9,y+18); ctxCache.lineTo(x+23,y+18);
-    ctxCache.lineTo(x+20,y+30); ctxCache.lineTo(x+12,y+30); ctxCache.closePath(); ctxCache.fill();
-  ctxCache.fillStyle=COL.arbol; ctxCache.beginPath(); ctxCache.arc(x+16,y+14,8,0,Math.PI*2); ctxCache.fill(); }
-// Casas decorativas: 2-3 variantes de fachada (color Y disposición de ventanas), para que la
-// manzana no se sienta repetitiva — ESTETICA.md pide "2-3 variantes".
-function dibujarCasaCache(b){ const x0=b.x*TILE, y0=b.y*TILE, w=b.w*TILE, h=b.h*TILE, v=b.variante%3;
-  const facha=COL.casa[b.variante%COL.casa.length], tej=COL.tejado[b.variante%COL.tejado.length];
-  ctxCache.fillStyle='rgba(0,0,0,.22)'; ctxCache.fillRect(x0+4,y0+h-2,w,7);
-  ctxCache.fillStyle=facha; ctxCache.fillRect(x0,y0+8,w,h-8);
-  ctxCache.fillStyle=tej; ctxCache.fillRect(x0-2,y0,w+4,11);
-  const ventanas = v===0 ? [[x0+9,14],[x0+w-23,14]] : v===1 ? [[x0+7,10],[x0+w-17,10],[x0+w/2-5,10]] : [[x0+w/2-7,16]];
-  ventanas.forEach(([vx,vs])=>{ ctxCache.fillStyle=oscurecer(tej,.5); ctxCache.fillRect(vx,y0+18,vs,vs);
-    ctxCache.strokeStyle='rgba(0,0,0,.3)'; ctxCache.lineWidth=1; ctxCache.strokeRect(vx,y0+18,vs,vs); });
-  ctxCache.fillStyle=oscurecer(facha,.4); ctxCache.fillRect(x0+w/2-6,y0+h-14,12,14); }
-// Bar: fachada base (estática) — ventanas cálidas/persiana, letrero propio con el color de
-// identidad del bar, toldo SIN el balanceo (eso se dibuja cada frame, ver dibujarEdificioVida).
-function dibujarEdificioCache(b,i){ const x0=b.x*TILE, y0=b.y*TILE, w=b.w*TILE, h=b.h*TILE, ab=b.abierto;
-  const cCerrado=apagar(b.color);
-  ctxCache.fillStyle='rgba(0,0,0,.22)'; ctxCache.fillRect(x0+4,y0+h-2,w,7);
-  ctxCache.fillStyle=ab?b.color:cCerrado; ctxCache.fillRect(x0,y0+8,w,h-8);
-  ctxCache.fillStyle=oscurecer(ab?b.color:cCerrado,.55); ctxCache.fillRect(x0-2,y0,w+4,11);
-  [x0+9,x0+w-23].forEach(vx=>{
-    ctxCache.fillStyle=ab?'#ffe9a8':oscurecer(cCerrado,.5); ctxCache.fillRect(vx,y0+18,14,14);
-    ctxCache.strokeStyle='rgba(0,0,0,.35)'; ctxCache.lineWidth=2; ctxCache.strokeRect(vx,y0+18,14,14);
-    if(!ab){ ctxCache.strokeStyle='rgba(0,0,0,.3)'; ctxCache.lineWidth=1; // persiana bajada (lamas)
-      for(let ly=y0+21;ly<y0+31;ly+=3){ ctxCache.beginPath(); ctxCache.moveTo(vx+1,ly); ctxCache.lineTo(vx+13,ly); ctxCache.stroke(); } } });
-  const dx=b.doorX*TILE, dy=(b.y+b.h)*TILE, signY=y0+h-4;
-  ctxCache.fillStyle=oscurecer(b.color,.4); ctxCache.fillRect(dx-1,signY-11,TILE+2,3); // barra del letrero
-  ctxCache.fillStyle=b.color; ctxCache.fillRect(dx+2,signY-9,TILE-4,7); // letrero propio (color de identidad)
-  ctxCache.strokeStyle='rgba(0,0,0,.3)'; ctxCache.lineWidth=1; ctxCache.strokeRect(dx+2,signY-9,TILE-4,7);
-  ctxCache.fillStyle='#2a1c12'; ctxCache.fillRect(dx+6,dy-2,TILE-12,TILE-2);
-  if(ab) { ctxCache.fillStyle='#4a3220'; ctxCache.fillRect(dx+6,dy-2,TILE-12,4); } // base del toldo
-  else { ctxCache.strokeStyle='rgba(0,0,0,.45)'; ctxCache.lineWidth=2;
-    for(let k=2;k<TILE;k+=5){ ctxCache.beginPath(); ctxCache.moveTo(dx+6,dy-2+k); ctxCache.lineTo(dx+TILE-6,dy-2+k); ctxCache.stroke(); } } }
+const TIPO_TERRENO={'.':'cesped','a':'asfalto','c':'acera','p':'plaza'};
 function construirCacheCiudad(){
   if(!cacheCiudad){ cacheCiudad=document.createElement('canvas'); ctxCache=cacheCiudad.getContext('2d'); ctxCache.imageSmoothingEnabled=false; }
   cacheCiudad.width=ANCHO*TILE; cacheCiudad.height=ALTO*TILE;
-  dibujarSueloCache();
-  CASAS.forEach(dibujarCasaCache);
-  DEF_BARES.forEach((b,i)=>dibujarEdificioCache(b,i));
-  BANCOS.forEach(dibujarBancoCache); MACETAS.forEach(dibujarMacetaCache);
+  const terrenoEnDe=(x,y)=>(dx,dy)=>{ const nx=x+dx, ny=y+dy;
+    return (nx>=0&&ny>=0&&nx<ANCHO&&ny<ALTO) ? mapaActual.terreno[ny][nx] : '.'; };
+  // 1) suelo (todo desde el TERRENO del modelo; el arte decide carriles/bordillos mirando vecinos)
+  for(let y=0;y<ALTO;y++) for(let x=0;x<ANCHO;x++)
+    ArteCiudad.dibujarTile(ctxCache, TIPO_TERRENO[mapaActual.terreno[y][x]]||'cesped', x*TILE, y*TILE, x, y, terrenoEnDe(x,y));
+  // 2) paso de cebra delante de cada bar cuya puerta dé a una calle (cruza las filas de asfalto)
+  DEF_BARES.forEach(b=>{ const px=b.doorX, py0=b.y+b.h+1; let filas=0;
+    while(py0+filas<ALTO && mapaActual.terreno[py0+filas][px]==='a') filas++;
+    if(filas>0) ArteCiudad.dibujarPasoCebra(ctxCache, px*TILE, py0*TILE, filas*TILE); });
+  // 3) edificios y props (el arte es intercambiable: ver cabecera de ciudad-arte.js)
+  CASAS.forEach(c=>ArteCiudad.dibujarCasa(ctxCache,{sx:c.x*TILE, sy:c.y*TILE, w:c.w*TILE, h:c.h*TILE, variante:c.variante}));
+  DEF_BARES.forEach(b=>ArteCiudad.dibujarEdificioBar(ctxCache,{sx:b.x*TILE, sy:b.y*TILE, w:b.w*TILE, h:b.h*TILE,
+    color:b.color, abierto:b.abierto, puertaSx:b.doorX*TILE}));
+  for(const e of mapaActual.deco) if(e.t!=='casa') ArteCiudad.dibujarProp(ctxCache, e.t, e.x*TILE, e.y*TILE, e.v||0);
 }
 
 /* ---------- VIDA (dinámico, se redibuja cada frame encima de la caché) ---------- */
@@ -572,8 +505,10 @@ function dibujarEdificioVida(b,cx,cy,tNoche,dt){ if(!b.abierto) return;
   const ax=dx-6+sway, ay=dy-13, aw=TILE+12;
   for(let s=0;s<aw;s+=8){ ctx.fillStyle=(Math.floor(s/8)%2)?b.color:'#f2e9d8'; ctx.fillRect(ax+s,ay,8,10); }
   ctx.fillStyle='rgba(0,0,0,.18)'; ctx.fillRect(ax,ay+10,aw,2);
-  const glow=.18+tNoche*.4;
-  resplandor(ctx,x0+16,y0+25,16,COL.luz,glow); resplandor(ctx,x0+w-16,y0+25,16,COL.luz,glow);
+  const glow=.18+tNoche*.4; // ventanas del arte nuevo: dos plantas + escaparate (ver ciudad-arte.js)
+  resplandor(ctx,x0+23,y0+30,14,COL.luz,glow); resplandor(ctx,x0+w-23,y0+30,14,COL.luz,glow);
+  resplandor(ctx,x0+23,y0+60,14,COL.luz,glow); resplandor(ctx,x0+w-23,y0+60,14,COL.luz,glow);
+  resplandor(ctx,x0+w/2,y0+b.h*TILE-22,22,COL.luz,glow*.9); // escaparate de la planta baja
   actualizarHumo(b.humo,dt); dibujarHumo(ctx,b.humo,x0+w-8,y0+2);
 }
 // Tinte + farolas encendidas: se dibuja ANTES de la vida de los bares/peatones/jugador, así el
