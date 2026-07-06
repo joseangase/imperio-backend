@@ -28,6 +28,8 @@
 <!-- Motor de ciudad (ver ARQUITECTURA-CIUDAD.md): modelo (lógica pura, compartida con los tests
      de Node), efectos reutilizables, y proveedor de arte INTERCAMBIABLE (para pasar a un tileset
      mañana solo se sustituye ciudad-arte.js por otro con el mismo contrato). -->
+<!-- Economía: fuente ÚNICA de fórmulas, compartida con el backend (ver ARQUITECTURA-BACKEND.md §1) -->
+<script src="economia.js"></script>
 <script src="ciudad-modelo.js"></script>
 <script src="efectos.js"></script>
 <script src="ciudad-arte.js"></script>
@@ -256,7 +258,10 @@
    ========================================================================== */
 
 /* ---------- CONFIG ---------- */
-const TILE=32, VW=15, VH=10, PASO_MS=140, G_UP=5.5;
+const TILE=32, VW=15, VH=10, PASO_MS=140;
+// FÓRMULAS ECONÓMICAS: fuente única en economia.js (compartida con el backend — se acabó la
+// lógica duplicada). Aquí solo alias; NO redefinir fórmulas en este archivo.
+const G_UP=Economia.G_UP, FUENTES=Economia.FUENTES;
 /* Paleta de ciudad — ver ESTETICA.md §2. acera/casa/tejado: edificios cerrados pasan de
    gris frío a tierra cálida (antes '#6d6d6d'/'#4a4a4a'/'#3a3a3a'); casa/tejado rotan por
    índice de bar para que la manzana no se vea uniforme. */
@@ -264,16 +269,6 @@ const COL={ cesped:'#3f6b3a',cesped2:'#396235',asfalto:'#6f6a60',asfalto2:'#7873
   plaza:'#a49a86',plaza2:'#9c9280', // suelo de plaza/parque: tierra clara cálida, distinta de la acera
   arbol:'#2e7d32',arbolT:'#1f5a23',tronco:'#5a3a22',farola:'#2b2b2b',luz:'#ffe08a',
   casa:['#c9a97a','#b08a5e','#d9b98a'], tejado:['#8b3a2f','#7a4a2b'] };
-
-const FUENTES=[
-  {k:'grifo',      ic:'🍺', nom:'Grifo (clic)',       tipo:'clic',   cant:t=>t,    c0:15,  mult:1.5},
-  {k:'tabaco',     ic:'🚬', nom:'Estanco',            tipo:'pasivo', cant:t=>t,    c0:20,  mult:1.4},
-  {k:'delivery',   ic:'🛵', nom:'Delivery',           tipo:'pasivo', cant:t=>2*t,  c0:30,  mult:1.5},
-  {k:'camarero',   ic:'🧑‍🍳',nom:'Camarero',           tipo:'pasivo', cant:t=>4*t,  c0:60,  mult:1.6},
-  {k:'coctelero',  ic:'🍸', nom:'Coctelero',          tipo:'pasivo', cant:t=>8*t,  c0:200, mult:1.7},
-  {k:'tragaperras',ic:'🎰', nom:'Tragaperras',        tipo:'pasivo', cant:t=>20*t, c0:500, mult:1.8},
-  {k:'auto',       ic:'🔁', nom:'Camarero automático',tipo:'auto',   cant:t=>1,    c0:120, mult:2.0},
-];
 
 const NOMBRES=['Bar Paco','El Rincón','La Tasca','La Barra','El Chiringuito','La Bodega','Casa Manolo',
   'El Txoko','La Taberna','Los Caracoles','La Vermutería','El Callejón','La Esquina','Bar Central',
@@ -342,7 +337,7 @@ function actualizarTextosEstaticos(){
 const N_BARES=CiudadModelo.N_BARES;
 const ANCHO=CiudadModelo.ANCHO, ALTO=CiudadModelo.ALTO;
 const BW=CiudadModelo.TAM_BAR.w, BH=CiudadModelo.TAM_BAR.h;
-const TRASPASO=[]; for(let i=0;i<N_BARES;i++) TRASPASO.push(i===0?0:Math.round(2000*Math.pow(2.6,i-1)));
+const TRASPASO=Economia.TRASPASO; // coste de abrir cada bar — fórmula canónica en economia.js
 function upsDe(i){ const t=i+1; return FUENTES.map(f=>({k:f.k,ic:f.ic,nom:f.nom,tipo:f.tipo,
   cant:f.cant(t), coste:Math.round(f.c0*Math.pow(G_UP,i)), mult:f.mult, n:0})); }
 
@@ -428,7 +423,7 @@ let tutorialHecho=false, tutorialPaso=0; // ver sección TUTORIAL más abajo
 
 /* multiplicadores: prestigio (permanente) + boost temporal (×2, 30 min — ajustable por config
    remota CFG.balance; el tope espejo del servidor es MULT_BOOST_MAX en economySim.js) */
-function multPasivo(){ return 1 + estrellas*0.05; }
+function multPasivo(){ return Economia.multPasivo(estrellas); } // fórmula canónica (economia.js)
 function multTotal(){ return multPasivo() * (Date.now()<boostHasta?CFG.balance.boostMult:1); }
 
 /* ---------- ENTRADAS ---------- */
@@ -679,7 +674,7 @@ function comprarTema(i){ const tm=TEMAS[i]; if(gemas>=tm.coste){ gemas-=tm.coste
 function equiparTema(i){ const b=bares[barActual]; b.tema=i; panel.style.setProperty('--barbg',TEMAS[i].bg); abrirDecorar(); }
 
 /* --- Prestigio: La Reforma --- */
-function estrellasSiReforma(){ return Math.max(0, Math.floor(Math.sqrt(totalRun/10000))); }
+function estrellasSiReforma(){ return Economia.estrellasPorReforma(totalRun); } // fórmula canónica
 function abrirReforma(){ modalActivo=abrirReforma; const gan=estrellasSiReforma();
   abrirModal(L.reforma.titulo,
     `<div class="info">${L.reforma.intro}</div>
