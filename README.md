@@ -1,8 +1,6 @@
 # Imperio de Bares — Backend
 
-<!-- ⚠️ Sustituye TU-USUARIO/TU-REPO por tu usuario/repo real de GitHub en cuanto lo subas
-     (por ejemplo joseangase/imperio-bares-backend). Hasta entonces el badge no funcionará. -->
-[![CI](https://github.com/TU-USUARIO/TU-REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/TU-USUARIO/TU-REPO/actions/workflows/ci.yml)
+[![CI](https://github.com/joseangase/imperio-backend/actions/workflows/ci.yml/badge.svg)](https://github.com/joseangase/imperio-backend/actions/workflows/ci.yml)
 
 Cuentas (email + consentimiento RGPD), guardado de partida, ranking mundial/por país y clanes.
 Pensado para correr **en tu PC** y migrar a un **servidor externo** sin tocar el código (solo variables de entorno).
