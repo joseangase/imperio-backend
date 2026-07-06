@@ -282,6 +282,35 @@ try {
   ok(ultimo429 === 429, 'rate limit de auth: martillear /login acaba en 429 (fuerza bruta frenada)');
   serverRL.close();
 
+  // ---- Concurrencia: dos dispositivos guardan A LA VEZ (Promise.all) ----
+  // El ciclo leer-fusionar-escribir de /save va en transacción (BEGIN IMMEDIATE) y la fusión es
+  // por máximo/unión: pase lo que pase con el orden, no puede perderse ni duplicarse progreso.
+  const W = await call('POST', '/register', { body: { email: 'wil@bar.pt', password: 'concurrente1', name: 'Wil', country: 'PT' } });
+  const tW2 = (await call('POST', '/login', { body: { email: 'wil@bar.pt', password: 'concurrente1' } })).data.token;
+  await call('PUT', '/save', { token: W.data.token, body: { state: { gemas: 5, ts: 1, bares: [{ ab: true, n: [1, 0, 0, 0, 0, 0, 0] }] }, totalGanado: 100 } });
+  backdatar(W.data.playerId, 3600);
+  const estadoDispA = { gemas: 30, ts: 100, bares: [{ ab: true, n: [5, 0, 0, 0, 0, 0, 0], nom: 'Bar de A' }] };
+  const estadoDispB = { gemas: 40, ts: 200, bares: [{ ab: true, n: [1, 0, 7, 0, 0, 0, 0], nom: 'Bar de B' }] };
+  const [simA, simB] = await Promise.all([
+    call('PUT', '/save', { token: W.data.token, body: { state: estadoDispA, totalGanado: 150 } }),
+    call('PUT', '/save', { token: tW2, body: { state: estadoDispB, totalGanado: 160 } }),
+  ]);
+  ok(simA.status === 200 && simB.status === 200, 'concurrencia: los dos guardados simultáneos responden 200');
+  const trasSim = (await call('GET', '/save', { token: W.data.token })).data;
+  ok(trasSim.state.gemas === 40 && trasSim.state.bares[0].n[0] === 5 && trasSim.state.bares[0].n[2] === 7,
+    'concurrencia: no se pierde nada — el estado final tiene el máximo/unión de AMBOS dispositivos');
+  ok(trasSim.state.bares[0].nom === 'Bar de B' && trasSim.totalGanado === 160,
+    'concurrencia: preferencia por ts más reciente y totalGanado = el mayor legítimo, sin duplicar');
+  // Anti-replay: reenviar el MISMO guardado dos veces a la vez no duplica nada (fusión idempotente).
+  backdatar(W.data.playerId, 3600);
+  await Promise.all([
+    call('PUT', '/save', { token: W.data.token, body: { state: estadoDispB, totalGanado: 160 } }),
+    call('PUT', '/save', { token: W.data.token, body: { state: estadoDispB, totalGanado: 160 } }),
+  ]);
+  const trasReplay = (await call('GET', '/save', { token: W.data.token })).data;
+  ok(trasReplay.state.gemas === 40 && trasReplay.totalGanado === 160 && trasReplay.state.bares[0].n[0] === 5,
+    'anti-replay: reenviar el mismo guardado (incluso en paralelo) no cambia NADA — fusión idempotente');
+
   // Ranking
   const wr = await call('GET', '/leaderboard?scope=world&limit=10');
   ok(wr.data.tabla[0].name === 'Ana' && wr.data.tabla[0].rank === 1, 'ranking mundial: Ana 1ª');
