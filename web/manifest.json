@@ -1,0 +1,17 @@
+{
+  "name": "Imperio de Bares",
+  "short_name": "Imperio",
+  "description": "Monta tu imperio hostelero: sirve, mejora tus bares y compite en el ranking mundial.",
+  "lang": "es",
+  "start_url": "./imperio-de-bares.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0a0908",
+  "theme_color": "#191410",
+  "icons": [
+    { "src": "iconos/icono-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "iconos/icono-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "iconos/icono-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -67,6 +67,16 @@ window.IDIOMAS.en = {
     aspectoJugador: 'Player look',
     equipado: 'Equipped',
     equipar: 'Equip',
+    app: 'App',
+    instalarApp: '📲 Install the app on this device',
+    instalar: 'Install',
+    notificaciones: '🔔 Remind me when my tank is full',
+    notifActivadas: 'Enabled',
+    notifDenegadas: 'Blocked by the browser',
+  },
+  notificaciones: {
+    boteLlenoTitulo: '🍺 Your tank is full!',
+    boteLlenoCuerpo: 'Your bars have been serving on their own for 10 hours. Come collect.',
   },
   renombrar: {
     titulo: 'Rename bar',

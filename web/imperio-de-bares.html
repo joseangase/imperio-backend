@@ -4,12 +4,27 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>Imperio de Bares</title>
+<!-- PWA: manifest + iconos + color de tema. Los iconos son PLACEHOLDER (scripts/generar-iconos.mjs)
+     hasta que exista el arte final. El service worker (sw.js) se registra al final del script
+     principal, solo bajo http/https — abrir el HTML con doble clic (file://) sigue funcionando. -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#191410">
+<link rel="icon" type="image/png" sizes="32x32" href="iconos/favicon-32.png">
+<link rel="apple-touch-icon" href="iconos/apple-touch-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Imperio">
 <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
 <!-- i18n: diccionarios por idioma, cargados ANTES del script principal. Cada archivo se añade a
      window.IDIOMAS por su cuenta (ver i18n/es.js) — añadir un idioma nuevo es solo sumar un
      <script src="i18n/xx.js"> aquí, sin tocar nada más (ver CLAUDE.md). -->
 <script src="i18n/es.js"></script>
 <script src="i18n/en.js"></script>
+<!-- Capas de plataforma: monetización (anuncios/compras, hoy simulados) y notificaciones locales.
+     El juego solo usa sus interfaces (window.Monetizacion / window.Notificaciones); los SDKs
+     reales de mañana se enchufan dentro de esos archivos sin tocar el juego. -->
+<script src="monetizacion.js"></script>
+<script src="notificaciones.js"></script>
 <style>
   :root{
     /* Interfaz (paleta existente, sin cambios) */
@@ -650,6 +665,14 @@ function abrirTienda(){ modalActivo=abrirTienda;
   let h='<div class="seccion">🌐 '+L.tienda.idioma+'</div>';
   h+=`<div class="fila"><span class="txt">🇪🇸 Español</span><button onclick="cambiarIdioma('es')" ${idiomaActual==='es'?'disabled':''}>${idiomaActual==='es'?L.tienda.actual:L.tienda.elegir}</button></div>`;
   h+=`<div class="fila"><span class="txt">🇬🇧 English</span><button onclick="cambiarIdioma('en')" ${idiomaActual==='en'?'disabled':''}>${idiomaActual==='en'?L.tienda.actual:L.tienda.elegir}</button></div>`;
+  // Sección App: instalar como PWA (si el navegador lo ofrece) y recordatorios de bote lleno.
+  if(promptInstalacion || Notificaciones.soportadas()){
+    h+='<div class="seccion">📲 '+L.tienda.app+'</div>';
+    if(promptInstalacion)
+      h+=`<div class="fila"><span class="txt">${L.tienda.instalarApp}</span><button onclick="instalarApp()">${L.tienda.instalar}</button></div>`;
+    if(Notificaciones.soportadas()){ const perm=Notificaciones.permiso(), notifOk=Notificaciones.activadas();
+      h+=`<div class="fila"><span class="txt">${L.tienda.notificaciones}</span><button onclick="activarNotificaciones()" ${notifOk||perm==='denied'?'disabled':''}>${notifOk?L.tienda.notifActivadas:(perm==='denied'?L.tienda.notifDenegadas:L.tienda.activar)}</button></div>`; }
+  }
   h+='<div class="seccion">'+L.tienda.conseguirGemas+'</div>';
   PACKS.forEach((p,i)=>{ h+=`<div class="fila"><span class="txt">💎 ${p.g} ${L.tienda.gemas}</span>
     <button class="btnGema" onclick="comprarPack(${i})">${p.e}</button></div>`; });
@@ -666,15 +689,22 @@ function abrirTienda(){ modalActivo=abrirTienda;
        (propia? `<button onclick="equiparSkin(${i})" ${eq?'disabled':''}>${eq?L.tienda.equipado:L.tienda.equipar}</button>`
               : `<button class="btnGema" onclick="comprarSkin(${i})">💎 ${s.coste}</button>`)+`</div>`; });
   abrirModal(L.tienda.titulo, h); }
-function comprarPack(i){ gemas+=PACKS[i].g; registrarProgresoGemas(PACKS[i].g); /* TODO: Google Play Billing */ abrirTienda(); }
-let anunciando=false;
-function verAnuncio(){ if(anunciando)return; anunciando=true; /* TODO: AdMob rewarded */
-  const b=event.target; b.textContent=L.tienda.viendo; setTimeout(()=>{ gemas+=8; registrarProgresoGemas(8); anunciando=false; abrirTienda(); },1500); }
+/* Compras y anuncios pasan SIEMPRE por window.Monetizacion (monetizacion.js): hoy son los mismos
+   stubs de siempre, mañana serán AdMob/Play Billing/StoreKit sin tocar estas funciones apenas.
+   Regla de oro (documentada en monetizacion.js): el dinero real jamás compra producción. */
+const IDS_PACK=['pack_gemas_120','pack_gemas_700','pack_gemas_2000']; // mismo orden que PACKS
+async function comprarPack(i){ const r=await Monetizacion.comprar(IDS_PACK[i]);
+  if(r.ok){ gemas+=r.producto.gemas; registrarProgresoGemas(r.producto.gemas); } abrirTienda(); }
+function verAnuncio(){ const b=event.target; b.textContent=L.tienda.viendo; b.disabled=true;
+  Monetizacion.mostrarAnuncioRecompensado('gemas').then(r=>{
+    if(r.ok){ gemas+=8; registrarProgresoGemas(8); } abrirTienda(); }); }
 function invitarAmigos(){ if(invitadoHecho)return; invitadoHecho=true; gemas+=40; registrarProgresoGemas(40); /* TODO: referido+atribución */
   if(navigator.share) navigator.share({title:L.meta.titulo,text:L.compartir.invitar}).catch(()=>{}); abrirTienda(); }
 function compartirRedes(){ if(compartidoHecho)return; compartidoHecho=true; gemas+=20; registrarProgresoGemas(20); /* TODO: deep links */
   if(navigator.share) navigator.share({title:L.meta.titulo,text:L.compartir.general}).catch(()=>{}); abrirTienda(); }
-function boostAnuncio(){ if(Date.now()<boostHasta)return; /* TODO: AdMob rewarded */ boostHasta=Date.now()+30*60*1000; abrirTienda(); }
+function boostAnuncio(){ if(Date.now()<boostHasta)return; const b=event.target; b.textContent=L.tienda.viendo; b.disabled=true;
+  Monetizacion.mostrarAnuncioRecompensado('boost').then(r=>{
+    if(r.ok) boostHasta=Date.now()+30*60*1000; abrirTienda(); }); }
 function comprarSkin(i){ const s=SKINS[i]; if(gemas>=s.coste){ gemas-=s.coste; skinsPropias.add(i); skinActual=i; registrarProgresoCosmetico(); abrirTienda(); } }
 function equiparSkin(i){ skinActual=i; abrirTienda(); }
 
@@ -912,8 +942,14 @@ function reclamarDiario(){ if(diarioHoy)return; const d=DIARIO[racha%DIARIO.leng
 
 /* --- Offline (máx 10 h) --- */
 document.addEventListener('visibilitychange', ()=>{
-  if(document.hidden){ ultimaActividad=Date.now(); }
-  else{ const seg=(Date.now()-ultimaActividad)/1000;
+  if(document.hidden){ ultimaActividad=Date.now();
+    // Recordatorio local "bote lleno" para cuando se cumpla el tope de 10 h (solo si el jugador
+    // activó los avisos en la Tienda y de verdad hay ingreso pasivo que acumular).
+    if(ingresosPorSeg()>0) Notificaciones.programarBoteLleno(L.notificaciones ?
+      {titulo:L.notificaciones.boteLlenoTitulo, cuerpo:L.notificaciones.boteLlenoCuerpo} :
+      {titulo:'Imperio de Bares', cuerpo:''});
+  }
+  else{ Notificaciones.cancelarBoteLleno(); const seg=(Date.now()-ultimaActividad)/1000;
     if(seg>10){ const g=Math.floor(ingresosPorSeg()*Math.min(seg,36000)*multPasivo());
       if(g>0){ dinero+=g; totalGanado+=g; totalRun+=g; modalActivo=null; abrirModal(L.bienvenida.titulo,
         `<div class="info">${L.bienvenida.info}</div>
@@ -1090,6 +1126,21 @@ addEventListener('load', ()=>setTimeout(ajustarEscalaJuego,150)); // por si la f
 // siempre de `L`, no hace falta "traducir" nada más al vuelo).
 document.documentElement.lang=idiomaActual;
 actualizarTextosEstaticos();
+
+/* ---------- PWA (instalación + service worker) ----------
+   - El SW solo se registra bajo http/https: abrir el HTML con doble clic (file://) sigue
+     funcionando exactamente igual que siempre, sin SW ni caché.
+   - `beforeinstallprompt` (Chrome/Edge/Android): guardamos el evento y ofrecemos "Instalar"
+     en la Tienda. En iOS/Safari no existe: allí se instala desde Compartir → "Añadir a
+     pantalla de inicio" (documentado en EMPAQUETADO.md). */
+let promptInstalacion=null;
+addEventListener('beforeinstallprompt', e=>{ e.preventDefault(); promptInstalacion=e;
+  if(modalActivo===abrirTienda) abrirTienda(); }); // si la Tienda está abierta, que aparezca la fila
+function instalarApp(){ if(!promptInstalacion)return; const p=promptInstalacion;
+  p.prompt(); p.userChoice.finally(()=>{ promptInstalacion=null; if(modalActivo===abrirTienda) abrirTienda(); }); }
+async function activarNotificaciones(){ await Notificaciones.pedirPermiso(); abrirTienda(); }
+if(location.protocol.startsWith('http') && 'serviceWorker' in navigator)
+  addEventListener('load', ()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 
 /* ---------- BUCLE ---------- */
 let ultimo=performance.now();

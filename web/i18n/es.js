@@ -66,6 +66,16 @@ window.IDIOMAS.es = {
     aspectoJugador: 'Aspecto del jugador',
     equipado: 'Equipado',
     equipar: 'Equipar',
+    app: 'App',
+    instalarApp: '📲 Instalar la app en este dispositivo',
+    instalar: 'Instalar',
+    notificaciones: '🔔 Avisarme cuando el bote esté lleno',
+    notifActivadas: 'Activado',
+    notifDenegadas: 'Bloqueadas por el navegador',
+  },
+  notificaciones: {
+    boteLlenoTitulo: '🍺 ¡Tu bote está lleno!',
+    boteLlenoCuerpo: 'Tus bares llevan 10 horas sirviendo solos. Ven a cobrar.',
   },
   renombrar: {
     titulo: 'Renombrar bar',
