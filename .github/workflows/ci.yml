@@ -1,0 +1,31 @@
+name: CI
+
+# En cada push (a cualquier rama) y en cada pull request. Así no se nos escapa un cambio que
+# rompa algo sin darnos cuenta, venga de donde venga.
+on:
+  push:
+  pull_request:
+
+# Permisos mínimos: este workflow solo necesita leer el código, no escribe nada en el repo.
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: npm run smoke
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Node.js 22.5 (hace falta para node:sqlite)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.5.0'
+          cache: 'npm'
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Pruebas end-to-end (npm run smoke)
+        run: npm run smoke

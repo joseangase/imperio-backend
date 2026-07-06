@@ -1,0 +1,40 @@
+import { Router } from 'express';
+import { authRequired, numFinito } from '../lib/auth.js';
+import { reclamarMision } from '../lib/missions.js';
+
+// El progreso/objetivos de las misiones se calculan en el cliente a partir del `state` que ya
+// tiene (mismo catálogo de src/lib/missions.js duplicado en el HTML). El único endpoint nuevo
+// es el de reclamar: aquí es donde el servidor deja de fiarse del cliente y verifica de verdad.
+export function missionsRouter(queries) {
+  const r = Router();
+
+  r.post('/missions/claim', authRequired(queries), (req, res) => {
+    const { state, id, periodo } = req.body;
+    if (state === undefined) return res.status(400).json({ error: 'state_requerido' });
+    if (!numFinito(id)) return res.status(400).json({ error: 'id_invalido' });
+
+    const resultado = reclamarMision({ state, id, periodo, enClan: !!req.player.clan_id });
+    if (!resultado.ok) {
+      const status = resultado.error === 'ya_reclamada' ? 409
+        : resultado.error === 'no_completada' || resultado.error === 'mision_no_activa' ? 400
+        : 400;
+      return res.status(status).json({ error: resultado.error });
+    }
+
+    const anterior = req.player.total_ganado || 0;
+    // Las recompensas en € cuentan para el ranking (se han "ganado jugando"); las de gemas nunca.
+    // Se suma sobre el total_ganado AUTORITATIVO de la BD, no sobre el `state.totalGanado` que
+    // mande el cliente (podría estar desfasado o ser el de antes del recorte anti-trampa de /save).
+    const total = resultado.recompensa.tipo === 'euros' ? anterior + resultado.recompensa.cantidad : anterior;
+    resultado.state.totalGanado = total; // el state que se devuelve debe reflejar el mismo número
+
+    let json; try { json = JSON.stringify(resultado.state); } catch { return res.status(400).json({ error: 'state_no_serializable' }); }
+    if (json.length > 200_000) return res.status(413).json({ error: 'state_demasiado_grande' });
+
+    queries.putSave(req.player.id, json);
+    queries.updatePlayerMeta(req.player.id, { total });
+    res.json({ ok: true, recompensa: resultado.recompensa, totalGanado: total, state: resultado.state });
+  });
+
+  return r;
+}

@@ -1,0 +1,137 @@
+# Imperio de Bares — Backend (contexto para Claude Code)
+
+## Qué es esto
+Backend del juego idle "Imperio de Bares". Node.js + Express + **node:sqlite** (SQLite integrado, sin
+compilar nada). Da: cuentas (email + consentimiento RGPD), guardado de partida, ranking mundial/por país
+y clanes. Pensado para correr en el PC del dueño y poder migrar a un servidor externo.
+
+## Requisitos
+- **Node.js ≥ 22.5** (obligatorio: usa `node:sqlite`). Comprueba con `node -v`.
+
+## Comandos
+- `npm install` — instalar dependencias.
+- `npm start` — arrancar en http://localhost:3000 (usa el flag `--experimental-sqlite`, ya está en el script).
+- `npm run smoke` — prueba end-to-end de TODA la API. **Ejecútala siempre antes de dar algo por bueno.**
+
+## Integración continua
+`.github/workflows/ci.yml` — en cada push (cualquier rama) y cada pull request: `npm ci` + `npm run
+smoke` en Node 22.5.0 (Ubuntu). Si las pruebas fallan, el workflow sale en rojo. Badge de estado en
+el README (`README.md`, hay que sustituir `TU-USUARIO/TU-REPO` por el repo real de GitHub en cuanto
+exista). Es el mismo gate de siempre ("`npm run smoke` en verde antes de dar algo por bueno"), solo
+que ahora también corre automáticamente en GitHub, no solo cuando alguien se acuerda de ejecutarlo
+en local.
+
+## Estructura
+- `src/config.js` — configuración por variables de entorno (.env).
+- `src/db.js` — TODA la lógica de datos (esquema + consultas). Migrar a Postgres = tocar solo este archivo.
+- `src/lib/economySim.js` — recalcula/acota cuánto puede haber ganado un jugador a partir de su
+  propio `state` (mejoras por bar + prestigio), con las mismas fórmulas que el juego (G_UP, FUENTES).
+  Reutilizable por el backend o por cualquier script de balance. **Si cambias FUENTES/G_UP en
+  `imperio-de-bares.html`, actualiza también este archivo** (no hay import compartido).
+- `src/lib/missions.js` — catálogo de 14 tipos de misión diaria/semanal, rotación determinista por
+  fecha UTC, y verificación de reclamos (usa economySim.js para lo recalculable; el resto son
+  contadores de eventos que se confían pero con recompensa fija y acotada). El progreso vive dentro
+  del propio `state` (clave `misiones`), no hay tablas nuevas. **Esta lógica también está duplicada
+  en `imperio-de-bares.html`** (mismo motivo que economySim.js: el juego es un HTML suelto) — si
+  cambias el catálogo, las fórmulas de objetivo/recompensa o la rotación, actualiza los dos sitios.
+- `src/lib/mergeEstado.js` — fusiona el `state` entrante de `PUT /save` con el que ya hubiera
+  guardado (multi-dispositivo / mala conexión). Ver regla completa más abajo.
+- `src/routes/` — accounts (registro/consentimiento/RGPD), save (usa economySim.js), leaderboard,
+  clans, missions (solo `POST /missions/claim`; el resto de la UI de misiones se calcula en el
+  cliente a partir del `state` ya sincronizado).
+- `src/server.js` — monta Express, seguridad y rutas. Exporta `createApp(db)` para tests.
+- `test/smoke.mjs` — pruebas.
+- `client-sdk.js` — SDK para conectar el juego HTML.
+
+## Reglas de diseño (no romper)
+- El ranking va por `total_ganado` = **euros GANADOS jugando**, nunca comprados. Las gemas del juego solo
+  compran cosméticos, jamás producción → así el ranking es justo. Mantener esa separación.
+- La capa de datos vive aislada en `src/db.js`.
+- Antes de considerar terminada una tarea: `npm run smoke` en verde.
+
+## Estado actual (MVP funcionando y probado)
+- Registro, guardado/carga, ranking mundial+país, clanes, y derechos RGPD (exportar/borrar/retirar consentimiento).
+- Auth = **email + contraseña** (hash con `scrypt` de `node:crypto`, sin dependencias nativas que compilar).
+  `POST /register` exige contraseña; `POST /login` emite un token nuevo por cada
+  inicio de sesión (tabla `tokens`), así una misma cuenta puede tener varios dispositivos conectados a la vez.
+  Cuentas creadas antes de este cambio no tienen contraseña y no podrán usar `/login` hasta que se les añada
+  un flujo de "establecer contraseña" (no implementado todavía).
+- **Anti-cheat económico**: `PUT /save` ya no se fía de un tope genérico; recalcula con `economySim.js`
+  el ingreso máximo plausible (€/s) que el propio `state` guardado (mejoras por bar + prestigio) podría
+  generar, y recorta cualquier salto de `totalGanado` que lo supere en el tiempo transcurrido desde el
+  último guardado. El PRIMER guardado de una cuenta (antes de que exista ninguna fila en `saves`) usa un
+  margen fijo y generoso (`config.primerGuardadoGraciaSeg`, 48h por defecto) en vez del segundo transcurrido
+  desde el registro, para no penalizar a quien jugó un buen rato en local antes de registrarse; a partir
+  del segundo guardado se vuelve al tiempo real transcurrido, como siempre (la trampa solo se beneficia una
+  vez, no de forma repetida).
+- **Misiones diarias/semanales**: 14 tipos fijos (`src/lib/missions.js`), 3 diarias + 1-2 semanales,
+  rotación determinista por fecha/semana UTC (misma fecha = mismas misiones para todos; el objetivo/
+  recompensa sí se escala por jugador, con una foto de su progreso tomada al asignarse). Botón 📋 en
+  el HUD del juego abre el modal con barra de progreso y botón "Reclamar". El progreso vive dentro de
+  `state.misiones`, sin tablas nuevas; `POST /missions/claim` es el único endpoint nuevo y es donde se
+  verifica de verdad (recalcula lo recalculable — ritmo €/s, nivel de fuente, bares abiertos, estrellas,
+  racha — e ignora el contador del cliente para esos casos; el resto de contadores de evento se confían
+  pero con recompensa fija y acotada, y cada misión solo se puede reclamar una vez).
+- **Responsive** (`imperio-de-bares.html`, solo frontend, no toca el backend): `#juego` se mide a su
+  tamaño natural y se escala con un único `transform:scale()` (JS: `ajustarEscalaJuego`, se recalcula
+  en resize/orientationchange) para que quepa entero en alto en ventanas bajas, sin deformar el pixel
+  art. En landscape corto y ancho (`@media (max-height:520px) and (min-width:600px)`) el mando pasa a ir
+  al lado del canvas en vez de debajo, para no encoger los botones por debajo de un tamaño cómodo al
+  tacto (~44px). Notch/barra de estado: `viewport-fit=cover` + `env(safe-area-inset-*)` como padding
+  del `body`, para que el HUD nunca dibuje debajo. `#tutorial` vive fuera de `#juego` (hermano en el
+  `<body>`) para que su `position:fixed` no se vea afectado por ese `transform`.
+- **Tutorial de onboarding**: hay una primera versión funcional (burbuja flotante, 5 pasos, "Saltar
+  tutorial" siempre visible, flag `tutorialHecho` en `state`) pero **está en pausa** — el dueño va a
+  rehacer la estética del juego primero y no quiere pulir el tutorial hasta que eso esté decidido.
+  No tocar su diseño visual sin que lo pida explícitamente.
+- **Guardado robusto multi-dispositivo / mala conexión**: `PUT /save` ya no sobrescribe el `state`
+  sin más — lo FUSIONA con lo que ya hubiera guardado (`src/lib/mergeEstado.js`), campo a campo, con
+  la regla acordada con el dueño: **"fusionar, nunca retroceder"** (no "descartar el perdedor
+  entero", que es más simple pero puede tirar progreso real). No hace falta detectar un conflicto
+  aparte: fusionar siempre ES la solución, y converge sola venga en el orden que venga (importante
+  para cuando un móvil offline reenvía guardados atrasados).
+  - Progreso (dinero, gemas, estrellas, boostHasta, totalRun, racha, niveles de mejora por bar,
+    tutorialHecho) → **máximo** por campo (o unión si es un conjunto: skins/temas poseídos, misiones
+    reclamadas, logros). Contadores de misiones del día → máximo, no suma (sumar sería explotable
+    si un guardado se reintenta creyendo que falló pero el servidor sí lo había recibido; máximo es
+    idempotente, reenviar el mismo guardado nunca cambia nada).
+  - Preferencias puras sin "más correcto" posible (nombre de un bar, skin/tema equipados) → gana el
+    `state` con el `ts` (timestamp del cliente) más reciente.
+  - Trade-off asumido: dinero/gemas y niveles de mejora se fusionan cada uno por su cuenta (máximo),
+    así que el resultado puede quedar algo más generoso que la suma real de lo gastado en cualquiera
+    de los dos sitios por separado. Nunca castiga al jugador; encaja con que el resto del anti-cheat
+    ya es aproximado, no una contabilidad exacta.
+  - `totalGanado` no cambia de lógica: sigue las reglas de siempre (no baja, tope de `economySim.js`);
+    el `state.totalGanado` embebido se fija después al mismo valor autoritativo, para que no se quede
+    desincronizado tras un recorte.
+  - Cliente: cada `guardarNube()` marca el guardado como "pendiente" en `localStorage` ANTES de
+    enviarlo y lo limpia solo si el servidor confirma; si falla (sin red), se reintenta al reconectar
+    (evento `online`) o al abrir la app. Como el `state` es siempre la foto completa (no un evento
+    suelto), solo hace falta guardar el ÚLTIMO intento — reintentarlo, aunque esté desfasado o se
+    repita, es seguro porque la fusión en el servidor es idempotente.
+- **i18n (español/inglés)**, solo frontend, junto a `imperio-de-bares.html`:
+  - `i18n/es.js` e `i18n/en.js` — cada uno añade su diccionario a `window.IDIOMAS.{es,en}` (mismas
+    claves en los dos, anidadas por sección: `registro`, `tutorial`, `bar`, `tienda`, `misiones`...).
+    Los textos con partes variables (misiones, "Reformar (+N ⭐)"...) son funciones, no strings.
+  - El juego los carga con `<script src="i18n/es.js">`/`en.js"` ANTES del script principal — son
+    archivos JS sueltos (no JSON+fetch) para que funcione también abriendo el HTML con doble clic
+    (`file://`), sin servidor.
+  - `L` (global) es el diccionario activo; toda la interfaz sale de `L.seccion.clave`, nunca hay
+    texto suelto en el código. `idiomaActual` se detecta de `navigator.language` (con **español
+    como idioma por defecto** si no reconoce el idioma) o se recupera de `localStorage`.
+  - Selector manual dentro del modal de la Tienda (sección "🌐 Idioma"); `cambiarIdioma(nuevo)`
+    cambia `L`, guarda la preferencia, y vuelve a pintar lo que esté abierto (`modalActivo` guarda
+    qué `abrirX` re-ejecutar; también refresca el panel de bar y el tutorial si están visibles).
+  - **No se traducen** (a propósito, por ahora): nombres de bares, mejoras (Grifo/Estanco/...),
+    skins, temas, ni los bots del ranking — son "nombres propios", no interfaz.
+  - Añadir un tercer idioma: crear `i18n/xx.js` con la misma forma que `es.js` (todas las claves),
+    añadir `<script src="i18n/xx.js">` en el HTML, y sumar `'xx'` a `IDIOMAS_DISPONIBLES`. Nada más.
+
+## Próximas tareas (por prioridad)
+1. Retomar el tutorial de onboarding cuando la estética del juego esté decidida.
+2. Preparar despliegue seguro (HTTPS, Cloudflare Tunnel) y backups del archivo `data/imperio.db`.
+3. Más adelante: Postgres para escala; notificaciones push; recuperación de contraseña por email.
+
+## Cumplimiento
+Guardamos emails → hay que tener política de privacidad y almacenamiento seguro. Endpoints de derechos
+RGPD ya implementados. No es asesoría legal.

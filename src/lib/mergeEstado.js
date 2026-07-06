@@ -1,0 +1,134 @@
+// Fusión de `state` para guardado robusto multi-dispositivo / mala conexión.
+//
+// Regla acordada: "fusionar por campo, nunca retroceder". Cada PUT /save fusiona el `state`
+// entrante con el que ya hubiera guardado (no hace falta "detectar" un conflicto aparte: fusionar
+// siempre es la propia solución, y converge sola sin importar en qué orden lleguen los guardados
+// de cada dispositivo — importante para cuando un móvil offline reenvía guardados atrasados).
+//
+// Principio único: ningún campo de PROGRESO puede retroceder.
+//   - Números que solo deberían crecer (dinero, gemas, estrellas, boostHasta, totalRun, racha,
+//     niveles de mejora por bar) → máximo de los dos.
+//   - Conjuntos (skins/temas poseídos, misiones reclamadas, logros) → unión.
+//   - Booleanos de "ya pasó" (tutorialHecho, bar abierto) → OR.
+//   - Contadores de progreso de misiones del día/semana → máximo, NO suma (sumar sería peligroso:
+//     si un guardado se reintenta porque el cliente no vio la confirmación pero el servidor sí lo
+//     había recibido, sumar contaría dos veces el mismo progreso; máximo es idempotente — reenviar
+//     el mismo guardado veinte veces no cambia nada — y el coste de "perder" algo de progreso
+//     residual es mínimo porque la recompensa de una misión es fija, da igual por cuánto te pases
+//     del objetivo).
+//
+// Único caso sin regla de progreso posible: preferencias puras (nombre de un bar, tema/skin
+// equipados) — ahí no hay forma correcta de fusionar dos elecciones humanas, así que se decide por
+// cuál de los dos `state` es más reciente (campo `ts`, timestamp del cliente al guardar).
+//
+// Trade-off asumido (aceptado explícitamente): dinero/gemas se fusionan cada uno por su cuenta
+// (máximo), igual que los niveles de mejora — así que el resultado fusionado puede ser algo más
+// generoso que la suma real de lo gastado en cualquiera de los dos sitios por separado. Nunca
+// castiga al jugador; encaja con el resto del anti-cheat, que ya es aproximado y no un libro de
+// contabilidad exacto. La alternativa (descartar el `state` entero del lado "perdedor") es más
+// simple pero puede tirar progreso real — justo lo que este cambio quiere evitar.
+
+const numFinito0 = (n) => (Number.isFinite(Number(n)) ? Number(n) : 0);
+const max = (a, b) => Math.max(numFinito0(a), numFinito0(b));
+const unionArr = (a, b) => [...new Set([...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])])];
+
+function fusionarProgresoDiario(a, b) {
+  a = a || {}; b = b || {};
+  const gananciaPorBar = {};
+  for (const k of new Set([...Object.keys(a.gananciaPorBar || {}), ...Object.keys(b.gananciaPorBar || {})])) {
+    gananciaPorBar[k] = max(a.gananciaPorBar?.[k], b.gananciaPorBar?.[k]);
+  }
+  return {
+    clicsGrifo: max(a.clicsGrifo, b.clicsGrifo),
+    gananciaPorBar,
+    baresServidos: unionArr(a.baresServidos, b.baresServidos),
+    mejorasCompradas: max(a.mejorasCompradas, b.mejorasCompradas),
+    gemasGanadas: max(a.gemasGanadas, b.gemasGanadas),
+    cosmeticoComprado: !!(a.cosmeticoComprado || b.cosmeticoComprado),
+  };
+}
+
+// Misiones: si ambos lados están en el mismo día/semana, se fusionan los contadores; si no
+// (uno de los dos ya pasó de día/semana), se descarta el más antiguo entero — no tiene sentido
+// mezclar contadores de dos días distintos. Los logros (13/14) son de toda la vida: unión siempre.
+function fusionarMisiones(a, b) {
+  if (!a) return b || null;
+  if (!b) return a;
+  const out = {};
+  if (a.fecha === b.fecha) {
+    out.fecha = a.fecha;
+    out.snapshotDiario = a.snapshotDiario ?? b.snapshotDiario;
+    out.progresoDiario = fusionarProgresoDiario(a.progresoDiario, b.progresoDiario);
+    out.reclamadasDiarias = unionArr(a.reclamadasDiarias, b.reclamadasDiarias);
+  } else {
+    const masReciente = (a.fecha || '') >= (b.fecha || '') ? a : b;
+    out.fecha = masReciente.fecha;
+    out.snapshotDiario = masReciente.snapshotDiario;
+    out.progresoDiario = masReciente.progresoDiario;
+    out.reclamadasDiarias = masReciente.reclamadasDiarias;
+  }
+  if (a.semana === b.semana) {
+    out.semana = a.semana;
+    out.snapshotSemanal = a.snapshotSemanal ?? b.snapshotSemanal;
+    out.reclamadasSemanales = unionArr(a.reclamadasSemanales, b.reclamadasSemanales);
+  } else {
+    const masReciente = (a.semana || '') >= (b.semana || '') ? a : b;
+    out.semana = masReciente.semana;
+    out.snapshotSemanal = masReciente.snapshotSemanal;
+    out.reclamadasSemanales = masReciente.reclamadasSemanales;
+  }
+  out.logros = { reclamados: unionArr(a.logros?.reclamados, b.logros?.reclamados) };
+  return out;
+}
+
+// Bares: nivel máximo por casilla (fuente), abierto = OR. `nom`/`tema` son preferencia pura
+// (no hay "más" correcto entre dos nombres), así que se deciden por `elegirPreferencia`.
+function fusionarBares(a, b, elegirPreferencia) {
+  const arrA = Array.isArray(a) ? a : [];
+  const arrB = Array.isArray(b) ? b : [];
+  const out = [];
+  for (let i = 0; i < Math.max(arrA.length, arrB.length); i++) {
+    const ba = arrA[i], bb = arrB[i];
+    if (!ba && !bb) { out.push(ba || bb); continue; }
+    const nA = Array.isArray(ba?.n) ? ba.n : [];
+    const nB = Array.isArray(bb?.n) ? bb.n : [];
+    const n = [];
+    for (let j = 0; j < Math.max(nA.length, nB.length); j++) n.push(max(nA[j], nB[j]));
+    out.push({
+      ab: !!ba?.ab || !!bb?.ab,
+      n,
+      nom: elegirPreferencia(ba?.nom, bb?.nom),
+      tema: elegirPreferencia(ba?.tema, bb?.tema) ?? 0,
+    });
+  }
+  return out;
+}
+
+// Fusiona el `state` guardado (`anterior`, puede no existir) con el que llega ahora (`entrante`).
+// Puro: no muta ninguno de los dos, devuelve un objeto nuevo.
+export function fusionarEstados(anterior, entrante) {
+  if (!anterior) return entrante;
+  if (!entrante) return anterior;
+
+  const tsA = numFinito0(anterior.ts), tsB = numFinito0(entrante.ts);
+  const prefiereEntrante = tsB >= tsA; // empate -> gana el entrante (el guardado que se está aplicando ahora)
+  const elegirPreferencia = (a, b) => (prefiereEntrante ? (b ?? a) : (a ?? b));
+
+  return {
+    v: entrante.v ?? anterior.v ?? 4,
+    ts: Math.max(tsA, tsB),
+    dinero: max(anterior.dinero, entrante.dinero),
+    gemas: max(anterior.gemas, entrante.gemas),
+    estrellas: max(anterior.estrellas, entrante.estrellas),
+    boostHasta: max(anterior.boostHasta, entrante.boostHasta),
+    totalGanado: max(anterior.totalGanado, entrante.totalGanado), // el route lo fija luego al valor autoritativo
+    totalRun: max(anterior.totalRun, entrante.totalRun),
+    racha: max(anterior.racha, entrante.racha),
+    tutorialHecho: !!(anterior.tutorialHecho || entrante.tutorialHecho),
+    skinActual: elegirPreferencia(anterior.skinActual, entrante.skinActual) ?? 0,
+    skins: unionArr(anterior.skins, entrante.skins),
+    temas: unionArr(anterior.temas, entrante.temas),
+    bares: fusionarBares(anterior.bares, entrante.bares, elegirPreferencia),
+    misiones: fusionarMisiones(anterior.misiones, entrante.misiones),
+  };
+}

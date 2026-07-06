@@ -1,0 +1,14 @@
+services:
+  api:
+    build: .
+    ports:
+      - "3000:3000"
+    env_file: .env
+    environment:
+      - DB_FILE=/app/data/imperio.db
+    volumes:
+      - ./data:/app/data      # la BD vive fuera del contenedor: migrar = copiar esta carpeta
+    restart: unless-stopped
+
+# Migración futura a Postgres (servidor externo): añade aquí un servicio 'db: image: postgres'
+# y crea un adaptador en src/db.js. Toda la lógica de datos está aislada en ese archivo.
