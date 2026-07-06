@@ -88,6 +88,18 @@
     background:linear-gradient(#2c231b,#1c1610); border:var(--b-panel) solid var(--borde); border-radius:var(--r-panel);
     touch-action:none; cursor:pointer; box-shadow:0 3px 0 var(--sh-oscuro); }
   #dpad button:active{ background:var(--madera); transform:translateY(2px); box-shadow:0 1px 0 var(--sh-oscuro); }
+  /* --- Editor de ciudad (chrome según ESTETICA.md: tokens, sombra dura, radios 8/6) --- */
+  #editorBar{ width:min(480px,92vw); margin:var(--sp-2) auto 0; background:var(--tinta);
+    border:var(--b-panel) solid var(--oro); border-radius:var(--r-panel); padding:var(--sp-2);
+    box-shadow:0 3px 0 var(--sh-oscuro); }
+  #editorHerr{ display:flex; flex-wrap:wrap; gap:var(--sp-1); justify-content:center; }
+  #editorHerr button{ font-family:inherit; font-size:var(--t-boton); min-width:44px; min-height:44px;
+    background:#2a211a; color:var(--crema); border:var(--b-control) solid var(--borde);
+    border-radius:var(--r-control); cursor:pointer; }
+  #editorHerr button.activa{ border-color:var(--oro); background:var(--madera); box-shadow:0 2px 0 var(--sh-madera); }
+  #editorHerr button:active{ transform:translateY(2px); }
+  #editorMsg{ font-size:var(--t-texto); color:var(--texto-atenuado); line-height:1.7; text-align:center;
+    margin-top:var(--sp-1); min-height:14px; }
   .vacio{ visibility:hidden; }
 
   /* Móvil/ventana en horizontal y baja (p.ej. teléfono apaisado, 667×375): apilar HUD+canvas+mando
@@ -186,10 +198,18 @@
       <button class="hbtn" id="btnRanking">🏆</button><button class="hbtn" id="btnReforma">⭐</button>
       <button class="hbtn" id="btnDiario">🎁</button><button class="hbtn" id="btnTienda">🛍️</button>
       <button class="hbtn" id="btnMisiones">📋</button>
+      <button class="hbtn" id="btnEditor">🏗️</button>
     </span>
   </div>
 
   <canvas id="lienzo" width="480" height="320"></canvas>
+
+  <!-- Barra del EDITOR de ciudad (visible solo en modo editar; ver sección EDITOR del script).
+       Solo toca terreno y colocaciones: jamás la economía/identidad de un bar. -->
+  <div id="editorBar" style="display:none">
+    <div id="editorHerr"></div>
+    <div id="editorMsg"></div>
+  </div>
 
   <div id="controles"><div id="dpad">
     <button class="vacio"></button><button data-dir="up">▲</button><button class="vacio"></button>
@@ -460,7 +480,8 @@ function fmt(n){ n=Math.floor(n); if(n<1000)return ''+n;
   if(n<1e6)return (n/1000).toFixed(n<1e4?1:0).replace('.0','')+'k';
   if(n<1e9)return (n/1e6).toFixed(1).replace('.0','')+'M';
   if(n<1e12)return (n/1e9).toFixed(1).replace('.0','')+'B'; return (n/1e12).toFixed(1).replace('.0','')+'T'; }
-function camara(){ let cx=jugador.px-(VW*TILE)/2+TILE/2, cy=jugador.py-(VH*TILE)/2+TILE/2;
+function camara(){ // en modo editor la cámara es libre (camEd, la mueven flechas/dpad); si no, sigue al jugador
+  let cx=modoEditor?camEd.x:jugador.px-(VW*TILE)/2+TILE/2, cy=modoEditor?camEd.y:jugador.py-(VH*TILE)/2+TILE/2;
   cx=Math.max(0,Math.min(cx,ANCHO*TILE-VW*TILE)); cy=Math.max(0,Math.min(cy,ALTO*TILE-VH*TILE)); return {cx,cy}; }
 /* La acera ya no se deriva: es terreno explícito ('c') en mapaActual — el editor la pinta. */
 
@@ -547,7 +568,8 @@ function dibujarMundo(dt){ const {cx,cy}=camara(); ctx.clearRect(0,0,cv.width,cv
   dibujarNoche(cx,cy,tNoche);
   DEF_BARES.forEach(b=>dibujarEdificioVida(b,cx,cy,tNoche,dt));
   actualizarPeatones(dt); dibujarPeatones(cx,cy);
-  dibujarJugador(cx,cy); dibujarEtiqueta(cx,cy); }
+  dibujarJugador(cx,cy); dibujarEtiqueta(cx,cy);
+  if(modoEditor) dibujarEditorOverlay(cx,cy); }
 
 inicializarPeatones();
 construirCacheCiudad(); // se reconstruye de nuevo en iniciarPartida()/aplicarEstado() con el estado real cargado
@@ -898,6 +920,7 @@ function dibujarHUD(){ $('dinero').textContent=fmt(dinero); $('porSeg').textCont
 $('btnTienda').onclick=abrirTienda; $('btnDiario').onclick=abrirDiario;
 $('btnRanking').onclick=abrirRanking; $('btnReforma').onclick=abrirReforma;
 $('btnMisiones').onclick=abrirMisiones;
+$('btnEditor').onclick=()=>abrirEditor();
 
 /* ---------- BACKEND (registro real, guardado en nube, ranking en vivo) ----------
    API_BASE = tu PC ahora; cámbialo por tu dominio al desplegar.
@@ -945,7 +968,10 @@ cargarConfigRemota();
    se pierde por un guardado viejo o repetido. */
 function serializarEstado(){ return { v:4, ts:Date.now(), dinero, gemas, estrellas, boostHasta, totalGanado, totalRun, racha,
   skinActual, skins:[...skinsPropias], temas:[...temasPropios], misiones, tutorialHecho,
-  mapa: mapaActual, // colocaciones + terreno de la ciudad (campo opcional: un cliente viejo lo ignora)
+  // Colocaciones + terreno de la ciudad (campo opcional: un cliente viejo lo ignora). Si el
+  // EDITOR está abierto, mapaActual es la copia de trabajo AÚN SIN VALIDAR: el autoguardado
+  // de 45s debe persistir el último mapa bueno (el original), nunca la copia a medias.
+  mapa: (modoEditor&&mapaOriginalEditor)?mapaOriginalEditor:mapaActual,
   bares: DEF_BARES.map(b=>({ ab:b.abierto, tema:b.tema, nom:b.nombre, n:b.ups.map(u=>u.n) })) }; }
 function aplicarEstado(s){ if(!s||s.v!==4) return false;
   dinero=s.dinero||0; gemas=s.gemas||0; estrellas=s.estrellas||0; boostHasta=s.boostHasta||0;
@@ -1086,6 +1112,160 @@ addEventListener('load', ()=>setTimeout(ajustarEscalaJuego,150)); // por si la f
 document.documentElement.lang=idiomaActual;
 actualizarTextosEstaticos();
 
+/* ---------- EDITOR DE CIUDAD ----------
+   Modo editar sobre una COPIA de trabajo del mapa (mapaEdicion): pintar terreno arrastrando,
+   colocar/quitar props y casas, mover bares (fantasma de huella 5×4) y fijar su puerta, con
+   deshacer/rehacer. Al guardar: validarMapa + BFS de transitabilidad — si algún bar quedara
+   sin camino NO se guarda y se avisa de cuáles. LÍMITES DUROS: el editor solo toca terreno y
+   colocaciones; jamás la economía, la temática, el nombre o el estado abierto/cerrado de un
+   bar (identidad), ni crea/borra bares. Salir sin guardar restaura el mapa original. */
+let modoEditor=false, herramienta='asfalto', mapaEdicion=null, mapaOriginalEditor=null;
+let pilaUndo=[], pilaRedo=[], barEnMano=null, tileHover=null, cacheSucia=false, pintando=false, trazoIniciado=false;
+const camEd={x:0,y:0};
+const HERRAMIENTAS=[['cesped','🌱'],['asfalto','🛣️'],['acera','🚶'],['plaza','🏞️'],
+  ['arbol','🌳'],['farola','🏮'],['banco','🪑'],['maceta','🪴'],['casa','🏠'],
+  ['moverBar','🚚'],['puerta','🚪'],['borrar','🧽']];
+const TERRENO_DE={cesped:'.',asfalto:'a',acera:'c',plaza:'p'};
+const esTerrenoHerr=h=>h in TERRENO_DE;
+
+function msgEditor(t){ $('editorMsg').textContent=t; }
+function pintarBarraEditor(){
+  const cont=$('editorHerr'); cont.innerHTML='';
+  HERRAMIENTAS.forEach(([id,emo])=>{ const b=document.createElement('button');
+    b.textContent=emo; b.title=L.editor[id]; if(herramienta===id) b.classList.add('activa');
+    b.onclick=()=>{ herramienta=id; barEnMano=null;
+      msgEditor(id==='puerta'?L.editor.msgPuerta:L.editor.ayuda); pintarBarraEditor(); };
+    cont.appendChild(b); });
+  const boton=(txt,fn,title)=>{ const b=document.createElement('button'); b.textContent=txt; b.title=title;
+    b.onclick=fn; cont.appendChild(b); };
+  boton('↩️',deshacerEditor,L.editor.deshacer); boton('↪️',rehacerEditor,L.editor.rehacer);
+  boton('💾',guardarEditor,L.editor.guardar); boton('✖',()=>salirEditor(),L.editor.salir);
+}
+function abrirEditor(){ if(escena!=='mundo'||modoEditor) return;
+  modoEditor=true; mapaOriginalEditor=mapaActual;
+  mapaEdicion=JSON.parse(JSON.stringify(mapaActual));
+  pilaUndo=[]; pilaRedo=[]; barEnMano=null; herramienta='asfalto'; tileHover=null;
+  camEd.x=jugador.px-(VW*TILE)/2+TILE/2; camEd.y=jugador.py-(VH*TILE)/2+TILE/2;
+  aplicarMapa(mapaEdicion); construirCacheCiudad();
+  $('editorBar').style.display=''; pintarBarraEditor(); msgEditor(L.editor.ayuda);
+  setTimeout(ajustarEscalaJuego,0);
+}
+function salirEditor(){ if(!modoEditor) return; // descarta cambios y restaura el mapa original
+  modoEditor=false; $('editorBar').style.display='none';
+  recargarCiudad(mapaOriginalEditor);
+  mapaEdicion=null; mapaOriginalEditor=null; barEnMano=null;
+  setTimeout(ajustarEscalaJuego,0);
+}
+function guardarEditor(){
+  const val=CiudadModelo.validarMapa(mapaEdicion);
+  if(!val.ok){ msgEditor(L.editor.msgInvalido(val.errores[0])); return; }
+  const tr=CiudadModelo.transitabilidad(mapaEdicion);
+  if(!tr.ok){ msgEditor(L.editor.msgAislados(tr.inaccesibles.map(i=>DEF_BARES[i].nombre).join(', '))); return; }
+  msgEditor(L.editor.msgGuardado);
+  const nuevo=mapaEdicion;
+  modoEditor=false; mapaEdicion=null; mapaOriginalEditor=null; barEnMano=null;
+  recargarCiudad(nuevo);            // mapaActual = mapa editado, ya validado
+  guardarNube();                    // guardado de siempre (cola offline incluida)
+  setTimeout(()=>{ $('editorBar').style.display='none'; ajustarEscalaJuego(); },800);
+}
+function empujarUndo(){ pilaUndo.push(JSON.stringify(mapaEdicion)); if(pilaUndo.length>40) pilaUndo.shift(); pilaRedo.length=0; }
+function deshacerEditor(){ if(!pilaUndo.length) return; pilaRedo.push(JSON.stringify(mapaEdicion));
+  mapaEdicion=JSON.parse(pilaUndo.pop()); aplicarMapa(mapaEdicion); cacheSucia=true; }
+function rehacerEditor(){ if(!pilaRedo.length) return; pilaUndo.push(JSON.stringify(mapaEdicion));
+  mapaEdicion=JSON.parse(pilaRedo.pop()); aplicarMapa(mapaEdicion); cacheSucia=true; }
+
+// ¿La huella (x,y,w,h) pisa algo que ocupa sitio? (opcionalmente ignorando un bar: el que se mueve)
+function ocupadoEditor(x,y,w,h,ignorarBar){
+  if(x<0||y<0||x+w>ANCHO||y+h>ALTO) return true;
+  const solapa=(ex,ey,ew,eh)=> !(x+w<=ex||ex+ew<=x||y+h<=ey||ey+eh<=y);
+  for(let i=0;i<mapaEdicion.bares.length;i++){ if(i===ignorarBar) continue; const b=mapaEdicion.bares[i];
+    if(solapa(b.x,b.y,BW,BH)) return true;
+    const dx=b.x+b.puerta, dy=b.y+BH; // su casilla de puerta también se respeta
+    if(dx>=x&&dx<x+w&&dy>=y&&dy<y+h) return true; }
+  for(const e of mapaEdicion.deco){ const hh=CiudadModelo.DECO_TIPOS[e.t];
+    if(hh.bloquea&&solapa(e.x,e.y,hh.w,hh.h)) return true; }
+  return false;
+}
+function tileDesdeEvento(e){ const r=cv.getBoundingClientRect(); const {cx,cy}=camara();
+  return { x:Math.floor(((e.clientX-r.left)*(cv.width/r.width)+cx)/TILE),
+           y:Math.floor(((e.clientY-r.top)*(cv.height/r.height)+cy)/TILE) }; }
+
+function usarHerramienta(tx,ty){
+  if(tx<0||ty<0||tx>=ANCHO||ty>=ALTO) return;
+  if(esTerrenoHerr(herramienta)){
+    const ch=TERRENO_DE[herramienta]; const fila=mapaEdicion.terreno[ty];
+    if(fila[tx]===ch) return;
+    if(!trazoIniciado){ empujarUndo(); trazoIniciado=true; } // un undo por trazo, no por casilla
+    mapaEdicion.terreno[ty]=fila.slice(0,tx)+ch+fila.slice(tx+1);
+    aplicarMapa(mapaEdicion); cacheSucia=true; return;
+  }
+  if(herramienta==='borrar'){
+    for(let i=mapaEdicion.deco.length-1;i>=0;i--){ const e=mapaEdicion.deco[i], hh=CiudadModelo.DECO_TIPOS[e.t];
+      if(tx>=e.x&&tx<e.x+hh.w&&ty>=e.y&&ty<e.y+hh.h){ empujarUndo(); mapaEdicion.deco.splice(i,1);
+        aplicarMapa(mapaEdicion); cacheSucia=true; return; } }
+    return;
+  }
+  if(herramienta==='moverBar'){
+    if(barEnMano===null){
+      const i=mapaEdicion.bares.findIndex(b=>tx>=b.x&&tx<b.x+BW&&ty>=b.y&&ty<=b.y+BH);
+      if(i>=0){ barEnMano=i; msgEditor(L.editor.msgMoverCoge(DEF_BARES[i].nombre)); }
+      return;
+    }
+    const b=mapaEdicion.bares[barEnMano], nx=tx-2, ny=ty-1;
+    const puertaLibre=!ocupadoEditor(nx+b.puerta,ny+BH,1,1,barEnMano);
+    if(ny+BH>=ALTO||ocupadoEditor(nx,ny,BW,BH,barEnMano)||!puertaLibre){ msgEditor(L.editor.msgSinSitio); return; }
+    empujarUndo(); mapaEdicion.bares[barEnMano]={x:nx,y:ny,puerta:b.puerta};
+    barEnMano=null; msgEditor(L.editor.ayuda);
+    aplicarMapa(mapaEdicion); cacheSucia=true; return;
+  }
+  if(herramienta==='puerta'){
+    const i=mapaEdicion.bares.findIndex(b=>ty===b.y+BH&&tx>=b.x&&tx<b.x+BW);
+    if(i<0){ msgEditor(L.editor.msgPuerta); return; }
+    empujarUndo(); mapaEdicion.bares[i].puerta=tx-mapaEdicion.bares[i].x;
+    aplicarMapa(mapaEdicion); cacheSucia=true; return;
+  }
+  // props y casas
+  const hh=CiudadModelo.DECO_TIPOS[herramienta]; if(!hh) return;
+  if(ocupadoEditor(tx,ty,hh.w,hh.h)){ msgEditor(L.editor.msgSinSitio); return; }
+  empujarUndo();
+  const e={t:herramienta,x:tx,y:ty};
+  if(herramienta==='casa') e.v=mapaEdicion.deco.filter(d=>d.t==='casa').length%CiudadModelo.DECO_TIPOS.casa.variantes;
+  mapaEdicion.deco.push(e);
+  aplicarMapa(mapaEdicion); cacheSucia=true;
+}
+cv.addEventListener('pointerdown',e=>{ if(!modoEditor) return; e.preventDefault();
+  pintando=true; trazoIniciado=false; const t=tileDesdeEvento(e); tileHover=t; usarHerramienta(t.x,t.y); });
+cv.addEventListener('pointermove',e=>{ if(!modoEditor) return; const t=tileDesdeEvento(e); tileHover=t;
+  if(pintando&&esTerrenoHerr(herramienta)) usarHerramienta(t.x,t.y); });
+addEventListener('pointerup',()=>{ pintando=false; trazoIniciado=false; });
+
+// Cámara libre del editor: flechas/WASD/dpad (mismas teclas de siempre) desplazan la vista.
+function moverCamaraEditor(dt){ const v=.4*dt;
+  camEd.x+=((teclas.right?1:0)-(teclas.left?1:0))*v; camEd.y+=((teclas.down?1:0)-(teclas.up?1:0))*v;
+  camEd.x=Math.max(0,Math.min(camEd.x,ANCHO*TILE-VW*TILE)); camEd.y=Math.max(0,Math.min(camEd.y,ALTO*TILE-VH*TILE)); }
+
+// Capa de UI del editor sobre el frame: rejilla de snapping, casilla bajo el cursor y fantasma
+// (huella del bar en la mano / casa a colocar) en verde si cabe, rojo si no.
+function dibujarEditorOverlay(cx,cy){
+  ctx.strokeStyle='rgba(255,255,255,.06)'; ctx.lineWidth=1;
+  const x0=Math.floor(cx/TILE), y0=Math.floor(cy/TILE);
+  for(let x=x0;x<=x0+VW;x++){ ctx.beginPath(); ctx.moveTo(x*TILE-cx+.5,0); ctx.lineTo(x*TILE-cx+.5,cv.height); ctx.stroke(); }
+  for(let y=y0;y<=y0+VH;y++){ ctx.beginPath(); ctx.moveTo(0,y*TILE-cy+.5); ctx.lineTo(cv.width,y*TILE-cy+.5); ctx.stroke(); }
+  if(!tileHover) return;
+  const hx=tileHover.x*TILE-cx, hy=tileHover.y*TILE-cy;
+  let gw=1, gh=1, gx=tileHover.x, gy=tileHover.y, valida=true, fantasma=false;
+  if(herramienta==='moverBar'&&barEnMano!==null){ fantasma=true; gw=BW; gh=BH; gx=tileHover.x-2; gy=tileHover.y-1;
+    const b=mapaEdicion.bares[barEnMano];
+    valida=gy+BH<ALTO&&!ocupadoEditor(gx,gy,BW,BH,barEnMano)&&!ocupadoEditor(gx+b.puerta,gy+BH,1,1,barEnMano); }
+  else if(herramienta==='casa'){ fantasma=true; gw=5; gh=4; valida=!ocupadoEditor(gx,gy,5,4); }
+  else if(CiudadModelo.DECO_TIPOS[herramienta]) { fantasma=true; valida=!ocupadoEditor(gx,gy,1,1); }
+  if(fantasma){ ctx.fillStyle=valida?'rgba(90,209,120,.30)':'rgba(220,80,60,.35)';
+    ctx.fillRect(gx*TILE-cx,gy*TILE-cy,gw*TILE,gh*TILE);
+    ctx.strokeStyle=valida?'rgba(90,209,120,.9)':'rgba(220,80,60,.9)'; ctx.lineWidth=2;
+    ctx.strokeRect(gx*TILE-cx+1,gy*TILE-cy+1,gw*TILE-2,gh*TILE-2); }
+  else { ctx.strokeStyle='rgba(232,184,75,.9)'; ctx.lineWidth=2; ctx.strokeRect(hx+1,hy+1,TILE-2,TILE-2); }
+}
+
 /* ---------- PWA (instalación + service worker) ----------
    - El SW solo se registra bajo http/https: abrir el HTML con doble clic (file://) sigue
      funcionando exactamente igual que siempre, sin SW ni caché.
@@ -1105,7 +1285,11 @@ if(location.protocol.startsWith('http') && 'serviceWorker' in navigator)
 let ultimo=performance.now();
 function bucle(ahora){ const dt=Math.min(ahora-ultimo,50); ultimo=ahora; tickEconomia(dt);
   reloj+=dt*cicloVelocidad;
-  if(escena==='mundo'){ intentarPaso(); actualizarPaso(dt); dibujarMundo(dt); } dibujarHUD();
+  if(escena==='mundo'){
+    if(modoEditor){ moverCamaraEditor(dt); if(cacheSucia){ construirCacheCiudad(); cacheSucia=false; } }
+    else { intentarPaso(); actualizarPaso(dt); }
+    dibujarMundo(dt);
+  } dibujarHUD();
   requestAnimationFrame(bucle); }
 requestAnimationFrame(bucle);
 
