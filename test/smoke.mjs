@@ -4,7 +4,11 @@ import { createApp } from '../src/server.js';
 import { idsMisionesDelDia, fechaUTC, asegurarMisionesActualizadas, misionesActivas } from '../src/lib/missions.js';
 
 const db = migrate(openDb(':memory:'));
-const server = createApp(db).listen(0);
+// Mailer capturador: el transporte de email es inyectable (src/lib/mailer.js); aquí guardamos el
+// último email "enviado" para poder leer el código de recuperación en las pruebas.
+const emails = [];
+const mailerCaptura = { async enviar(m) { emails.push(m); } };
+const server = createApp(db, { mailer: mailerCaptura }).listen(0);
 const base = `http://localhost:${server.address().port}/api`;
 
 const call = async (method, path, { token, body } = {}) => {
@@ -228,10 +232,55 @@ try {
   ok(saveMovilViejoMapa.data.state.mapa.marca === 'mapa-del-pc',
     'fusión: reenviar un guardado viejo con mapa antiguo NO pisa el mapa más reciente');
 
-  // Y lo mismo se ve al cargar desde cualquiera de los dos dispositivos.
+  // Y lo mismo se ve al cargar desde cualquiera de los dos dispositivos (ANTES del reset de
+  // contraseña de abajo, que revoca los tokens de Uma a propósito).
   const loadFinalMovil = await call('GET', '/save', { token: tMovil });
   ok(loadFinalMovil.data.state.gemas === 80 && loadFinalMovil.data.state.bares[0].n[2] === 20,
     'el estado fusionado final se ve igual de completo desde el móvil');
+
+  // ---- Recuperación de contraseña (token de un solo uso + caducidad + revocación de sesiones) ----
+  const rOlvidada = await call('POST', '/password/olvidada', { body: { email: 'uma@bar.it' } });
+  ok(rOlvidada.status === 200 && emails.length === 1 && emails[0].para === 'uma@bar.it',
+    'password olvidada: genera el email de recuperación (transporte inyectado, nada se envía de verdad)');
+  const rFantasma = await call('POST', '/password/olvidada', { body: { email: 'noexiste@bar.xx' } });
+  ok(rFantasma.status === 200 && emails.length === 1,
+    'password olvidada: responde 200 también para emails NO registrados (no revela quién existe) y no manda nada');
+  const codigo = emails[0].texto.match(/[0-9a-f]{64}/)[0];
+  ok((await call('POST', '/password/restablecer', { body: { token: codigo, password: 'corta' } })).status === 400,
+    'restablecer: rechaza una contraseña nueva inválida sin quemar el código');
+  ok((await call('POST', '/password/restablecer', { body: { token: 'f'.repeat(64), password: 'nuevaclave99' } })).status === 400,
+    'restablecer: rechaza un código inexistente');
+  const rCambio = await call('POST', '/password/restablecer', { body: { token: codigo, password: 'nuevaclave99' } });
+  ok(rCambio.status === 200, 'restablecer: cambia la contraseña con el código correcto');
+  ok((await call('POST', '/password/restablecer', { body: { token: codigo, password: 'otramas1234' } })).status === 400,
+    'restablecer: el código es de UN SOLO USO (el segundo canje falla)');
+  ok((await call('POST', '/login', { body: { email: 'uma@bar.it', password: 'dosmoviles1' } })).status === 401,
+    'la contraseña antigua deja de valer');
+  const loginNuevo = await call('POST', '/login', { body: { email: 'uma@bar.it', password: 'nuevaclave99' } });
+  ok(loginNuevo.status === 200, 'la contraseña nueva funciona');
+  ok((await call('GET', '/me', { token: tMovil })).status === 401,
+    'restablecer REVOCA las sesiones antiguas (el token del móvil ya no vale: sesión robada = fuera)');
+  ok((await call('GET', '/me', { token: loginNuevo.data.token })).status === 200,
+    'la sesión nueva tras el cambio de contraseña funciona con la misma partida');
+  // Código caducado: se fabrica uno y se retrasa su expiración por debajo de ahora.
+  await call('POST', '/password/olvidada', { body: { email: 'uma@bar.it' } });
+  const codigoCaducado = emails.at(-1).texto.match(/[0-9a-f]{64}/)[0];
+  db.prepare('UPDATE password_resets SET expira=? WHERE player_id=?').run(Date.now() - 1000, U.data.playerId);
+  ok((await call('POST', '/password/restablecer', { body: { token: codigoCaducado, password: 'dagarratela1' } })).status === 400,
+    'restablecer: un código caducado (30 min) no vale');
+
+  // ---- Rate limit de endpoints sensibles: app aparte con límite minúsculo (3/ventana) ----
+  const dbRL = migrate(openDb(':memory:'));
+  const serverRL = createApp(dbRL, { mailer: mailerCaptura, config: { rateAuthMax: 3 } }).listen(0);
+  const baseRL = `http://localhost:${serverRL.address().port}/api`;
+  let ultimo429 = 0;
+  for (let i = 0; i < 5; i++) {
+    const rr = await fetch(baseRL + '/login', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'x@y.zz', password: 'loquesea123' }) });
+    ultimo429 = rr.status;
+  }
+  ok(ultimo429 === 429, 'rate limit de auth: martillear /login acaba en 429 (fuerza bruta frenada)');
+  serverRL.close();
 
   // Ranking
   const wr = await call('GET', '/leaderboard?scope=world&limit=10');

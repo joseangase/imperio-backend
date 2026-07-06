@@ -12,6 +12,10 @@ export const config = {
   maxSaveRate: parseFloat(process.env.MAX_SAVE_RATE || '1e9'),
   rateWindowMs: parseInt(process.env.RATE_WINDOW_MS || '60000', 10),
   rateMax:      parseInt(process.env.RATE_MAX || '120', 10),   // peticiones por ventana e IP
+  // Límite EXTRA (más estricto) para endpoints sensibles de auth: /login, /register, /password/*.
+  // Frena fuerza bruta de credenciales y spam de emails de recuperación.
+  rateAuthWindowMs: parseInt(process.env.RATE_AUTH_WINDOW_MS || String(15 * 60 * 1000), 10),
+  rateAuthMax:      parseInt(process.env.RATE_AUTH_MAX || '50', 10),
   // El PRIMER guardado de una cuenta puede llegar tras jugar un buen rato en local, sin
   // servidor, antes de registrarse — el servidor no tiene forma de saber cuánto. Le damos ese
   // guardado (solo ese) un margen de tiempo fijo y generoso, pero acotado, en vez de juzgarlo
