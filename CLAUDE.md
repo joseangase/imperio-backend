@@ -109,6 +109,87 @@ en local.
     (evento `online`) o al abrir la app. Como el `state` es siempre la foto completa (no un evento
     suelto), solo hace falta guardar el ÚLTIMO intento — reintentarlo, aunque esté desfasado o se
     repita, es seguro porque la fusión en el servidor es idempotente.
+- **Rediseño estético (en curso)**: hay un documento `ESTETICA.md` junto al HTML del juego con el
+  lenguaje visual aprobado por el dueño (paleta, radios, bordes, sombras, tipografía, espaciado) —
+  cualquier cambio visual del juego debe cumplirlo. Bloque 1 ya hecho: tokens CSS en `:root`
+  (`--r-panel:8px/--r-control:6px/--r-chip:4px`, `--b-panel:3px/--b-control:2px`, colores de sombra
+  por botón, escala tipográfica `--t-titulo:15px` → `--t-mini:7px`, escala de espaciado
+  `--sp-1:4px` → `--sp-5:20px`) y TODOS los paneles/botones del HTML unificados a esos tokens
+  (radios que antes eran 6/7/10px sueltos ahora son 8/6/4 según el rol; `line-height` del cuerpo a
+  1.7; estado `:disabled` de botón unificado en una única regla `#juego button:disabled, #tutorial
+  button:disabled` en vez de duplicado por botón). Solo CSS: no toca lógica de juego, backend,
+  guardado ni i18n.
+  Bloque 2 ya hecho (vista de ciudad, `dibujarSuelo()`/`dibujarEdificio()` en el HTML): los
+  edificios/bares cerrados ya no son gris frío (`#6d6d6d`/`#4a4a4a`/`#3a3a3a`) sino tierra cálida
+  (`COL.casa=['#c9a97a','#b08a5e','#d9b98a']` de fachada, `COL.tejado=['#8b3a2f','#7a4a2b']` de
+  tejado, rotando por índice de bar para dar textura a la manzana); los bares abiertos siguen
+  usando su color de identidad de `PALETA[]` igual que antes. Se añadió `COL.acera` (`#9a948a`):
+  un anillo de acera de 1 casilla pegado a cada fachada (función `esAcera(x,y)`, mira los 4 vecinos
+  en `mapa` buscando una casilla de edificio), visualmente distinto del asfalto de calzada — solo
+  afecta al render, no toca `mapa` ni la colisión (`BLOQUEA`).
+  Bloque 3 ya hecho (repaso final contra el checklist de §9 de `ESTETICA.md`, con capturas en
+  todos los paneles: HUD, Tienda, Misiones, panel de bar, Renombrar, Decorar, Reforma, Ranking,
+  Recompensa diaria, registro). Se encontraron y corrigieron valores sueltos que se habían escapado
+  del bloque 1: `#barRitmo` (ritmo €/s del panel de bar) usaba `font-size:8px` fijo — ahora usa
+  `var(--t-mini)` (7px), que es justo el ejemplo textual que pone `ESTETICA.md` para "meta muy
+  densa (ritmo /s)"; varios `gap`/`margin-top` sueltos (6/8px inline en misiones, renombrar,
+  reforma) pasaron a `var(--sp-2)`; y dos textos secundarios que se atenuaban con `opacity:.55`/
+  `.7` (país en el ranking, contador de progreso de misión) se cambiaron a
+  `color:var(--texto-atenuado)` porque esa opacidad, sobre el fondo oscuro de `.fila`, bajaba del
+  mínimo de contraste que fija el propio documento (§3.5). El rediseño estético de "chrome" (los 3
+  bloques) queda así completo y verificado en navegador; cualquier cambio visual futuro debe seguir
+  cumpliendo `ESTETICA.md`.
+- **Rediseño de la VISTA DE CIUDAD** (en curso, aprobado 2026-07-06): plan de 3 partes (A estructura
+  de manzanas → B calidad visual/vida/ciclo día-noche → C rendimiento), cada una mostrada y
+  confirmada antes de seguir con la siguiente.
+  - **Parte A ya hecha**: el mapa ya no sale de un bucle fijo `COLS×ROWS`, sale de UNA matriz de
+    parcelas (`PARCELAS_ESPECIALES`, por índice raster) recorrida por `construirCiudad()` — pensado
+    para un futuro editor: mover un bar o cambiar qué hay en una parcela es solo tocar esos datos y
+    volver a llamar a la función, nada de posiciones sueltas por el código. Mapa 63×48 tiles (antes
+    38×35), 30 parcelas de 7×6 (20 bares + 8 casas decorativas + 2 plazas), calles de 3 tiles. Los
+    bares llenan las parcelas libres en orden raster y, como ya estaban ordenados de barato (0) a
+    élite (19) por su propio coste (`TRASPASO`), el barrio barato queda junto al spawn y el de élite
+    en la esquina opuesta, sin "distritos" codificados a mano. Nueva función
+    `verificarTransitabilidad()` (BFS desde el spawn con las mismas reglas de `BLOQUEA`) confirma
+    en consola que las 20 puertas son alcanzables; se deja como red de seguridad permanente para
+    cuando exista el editor. No toca guardado/backend: `serializarEstado()` nunca guardó posición,
+    solo `{ab,tema,nom,n}` por bar.
+  - **Partes B y C ya hechas.** Nueva sección `EFECTOS` (funciones reutilizables, sin lógica de
+    juego dentro — pensadas para que la fase de interiores de bar las reaproveche): `pulso()`
+    (oscilación suave), `resplandor()` (halo radial), `actualizarHumo()/dibujarHumo()` (partículas
+    de humo por fuente), `cicloDiaNoche()` (curva 0..1, `CICLO_MS`=5 min), `dibujarPersona()`
+    (silueta genérica que ahora comparten `dibujarJugador()` y los peatones).
+    - **Bares**: fachada base (`dibujarEdificioCache`, estática/cacheada) con ventanas cálidas,
+      letrero propio en el color de identidad del bar, y persiana con lamas cuando está cerrado.
+      Cerrado ya NO usa el tono tierra genérico de las casas: se apaga hacia su propio color
+      (`apagar(b.color)`, mezcla hacia un marrón cálido oscuro, nunca gris frío) para conservarlo
+      como identificador, tal y como pidió el dueño en esta tarea — ligero ajuste sobre el bloque 2
+      anterior, que sí sigue aplicando a las casas genéricas. Lo dinámico (`dibujarEdificioVida`,
+      solo bares abiertos): balanceo del toldo (`pulso`), resplandor de ventana más intenso de
+      noche, humo saliendo del tejado.
+    - **Casas decorativas**: 3 variantes de fachada (color Y disposición de ventanas: 2 grandes /
+      3 pequeñas / 1 central), no solo color.
+    - **Mobiliario urbano**: farola en cada cruce de calles (poste estático + halo de noche
+      dinámico), bancos y macetas en las 2 plazas (bancos bloquean 1 tile cada uno, en el borde de
+      la parcela — nunca el centro, para no romper el paso).
+    - **Ciclo día/noche** (~5 min, curva suave con coseno, nunca corte brusco): tinte general +
+      farolas que se encienden + ventanas de bares abiertos más brillantes de noche. Tecla de
+      debug **`n`** multiplica la velocidad ×40 para probarlo sin esperar (mensaje por consola al
+      activar/desactivar).
+    - **Vida sutil**: 3 peatones decorativos patrullando en línea recta por calles reales (sus
+      coordenadas salen de `FAROLAS`, así siempre caen en una calle transitable) — sin IA, sin
+      colisión, no interactúan.
+    - **Rendimiento (Parte C)**: todo lo estático (suelo, edificios, casas, mobiliario) se pinta
+      UNA vez en un canvas offscreen (`cacheCiudad`/`construirCacheCiudad()`); cada frame
+      `dibujarMundo()` solo hace `drawImage` de la parte visible + dibuja encima lo dinámico
+      (toldo, humo, resplandores, tinte, peatones, jugador). La caché se reconstruye entera (barato,
+      ~30 edificios) solo cuando cambia qué bares están abiertos: al pagar un traspaso, en
+      `hacerReforma()`, y dentro de `aplicarEstado()` (cubre carga inicial y fusión multi-dispositivo).
+    - **Bug real encontrado y corregido durante la implementación**: las llamadas iniciales a
+      `inicializarPeatones()`/`construirCacheCiudad()` estaban colocadas ANTES de que sus propias
+      variables (`PEATONES`, `cacheCiudad`) se declarasen más abajo en el archivo — un `let/const`
+      en TDZ que rompía la carga entera de la partida sin lanzar un error visible en consola de
+      forma fiable. Se solucionó moviendo esas dos llamadas a después de la sección `DIBUJO`.
 - **i18n (español/inglés)**, solo frontend, junto a `imperio-de-bares.html`:
   - `i18n/es.js` e `i18n/en.js` — cada uno añade su diccionario a `window.IDIOMAS.{es,en}` (mismas
     claves en los dos, anidadas por sección: `registro`, `tutorial`, `bar`, `tienda`, `misiones`...).
