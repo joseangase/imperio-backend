@@ -100,6 +100,58 @@ try {
   ok(saveSegundo.data.flag === 'recortado_por_economia' && saveSegundo.data.totalGanado > 5_000 && saveSegundo.data.totalGanado < 5_200,
     'el margen del primer guardado no se repite: el segundo salto grande sí se recorta');
 
+  // ---- AUTORIDAD ECONÓMICA off/shadow/enforce (ARQUITECTURA-BACKEND.md §3) ----
+  // Escenario que la cota legacy NO pilla: un mes sin abrir el juego y el cliente reclama el
+  // ingreso pasivo del mes ENTERO (la legacy asume ingreso continuo, así que lo permite; el
+  // juego real solo habría dado el tope offline de 10 h + una sesión).
+  const V = await call('POST', '/register', { body: { email: 'vera@bar.fr', password: 'autoridad1', name: 'Vera', country: 'FR' } });
+  const estadoVera = estadoConBar0([0, 10, 0, 0, 0, 0, 0]); // Estanco nv.10, tier 1 → 10 €/s pasivos
+  await call('PUT', '/save', { token: V.data.token, body: { state: estadoVera, totalGanado: 1000 } }); // 1º guardado (gracia, no se juzga)
+  const discrepanciasVera = () => db.prepare('SELECT * FROM discrepancias WHERE player_id=? ORDER BY id').all(V.data.playerId);
+  ok(discrepanciasVera().length === 0, 'autoridad: el primer guardado (gracia) no genera discrepancia');
+
+  const MES = 30 * 24 * 3600, RECLAMO_MES = 10 * MES; // todo el mes de pasivo, sin boost
+  backdatar(V.data.playerId, MES);
+  const saveShadow = await call('PUT', '/save', { token: V.data.token, body: { state: estadoVera, totalGanado: 1000 + RECLAMO_MES } });
+  ok(saveShadow.data.totalGanado === 1000 + RECLAMO_MES && saveShadow.data.flag === null,
+    'modo SHADOW (defecto): NO recorta ni marca nada — el jugador no nota ningún cambio');
+  ok(discrepanciasVera().length === 1 && discrepanciasVera()[0].modo === 'shadow' && discrepanciasVera()[0].aplicado === 0,
+    'modo SHADOW: la discrepancia queda registrada (sin aplicar) para que el dueño la revise');
+  ok(discrepanciasVera()[0].ratio > 5,
+    'modo SHADOW: el ratio registrado refleja el tamaño del exceso (reclama >5× lo plausible)');
+
+  process.env.AUTORIDAD_ECONOMIA = 'off';
+  backdatar(V.data.playerId, MES);
+  const saveOff = await call('PUT', '/save', { token: V.data.token, body: { state: estadoVera, totalGanado: 1000 + 2 * RECLAMO_MES } });
+  ok(saveOff.data.ok && discrepanciasVera().length === 1,
+    'modo OFF (rollback): el recálculo refinado ni se ejecuta — no se registra discrepancia nueva');
+
+  process.env.AUTORIDAD_ECONOMIA = 'enforce';
+  backdatar(V.data.playerId, MES);
+  const antesEnforce = saveOff.data.totalGanado;
+  const saveEnforce = await call('PUT', '/save', { token: V.data.token, body: { state: estadoVera, totalGanado: antesEnforce + RECLAMO_MES } });
+  ok(saveEnforce.data.flag === 'recortado_por_autoridad' && saveEnforce.data.totalGanado < antesEnforce + RECLAMO_MES,
+    'modo ENFORCE: el cálculo del servidor manda — recorta el reclamo imposible');
+  ok(saveEnforce.data.totalGanado >= antesEnforce + 1_800_000 && saveEnforce.data.totalGanado <= antesEnforce + 1_900_000,
+    'modo ENFORCE: el recorte deja exactamente lo plausible (sesión 8h con clics+boost + 10h offline de pasivo)');
+  const ultimaDisc = discrepanciasVera().at(-1);
+  ok(ultimaDisc.modo === 'enforce' && ultimaDisc.aplicado === 1,
+    'modo ENFORCE: la discrepancia queda registrada como APLICADA');
+  delete process.env.AUTORIDAD_ECONOMIA; // volver al defecto (shadow) para el resto de pruebas
+
+  // Guardado legítimo bajo shadow: 2 h jugando de verdad → ni discrepancia ni recorte.
+  const nDiscAntes = discrepanciasVera().length;
+  backdatar(V.data.playerId, 7200);
+  const saveLegit = await call('PUT', '/save', { token: V.data.token,
+    body: { state: estadoVera, totalGanado: saveEnforce.data.totalGanado + 7200 * 10 } });
+  ok(saveLegit.data.flag === null && discrepanciasVera().length === nDiscAntes,
+    'autoridad: un guardado legítimo (2h de pasivo real) no genera discrepancia ni recorte');
+  // Vera acumuló totales enormes para estas pruebas: se borra (RGPD) para no descolocar el
+  // ranking de las pruebas siguientes. Sus discrepancias registradas sobreviven (auditoría).
+  await call('DELETE', '/account', { token: V.data.token });
+  ok(discrepanciasVera().length === nDiscAntes,
+    'las discrepancias registradas sobreviven al borrado de la cuenta (auditoría)');
+
   // Multi-dispositivo: el token de /login (loginOk) es "otro dispositivo" con el mismo email;
   // debe ver la misma partida que Ana guardó con su token de registro (tA).
   const loadOtroDispositivo = await call('GET', '/save', { token: loginOk.data.token });
