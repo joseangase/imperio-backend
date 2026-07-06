@@ -68,6 +68,28 @@ en local.
 - Antes de considerar terminada una tarea: `npm run smoke` en verde.
 
 ## Estado actual (MVP funcionando y probado)
+- **BACKEND AUTORITATIVO (rama `feature/backend-autoritativo`, 2026-07-07)** — ver
+  `ARQUITECTURA-BACKEND.md` (diseño) y `HANDOFF-BACKEND.md` (cómo probar, cómo pasar a enforce,
+  pendientes del dueño). En corto:
+  - **Fuente única de la economía**: `web/economia.js` (módulo dual navegador/Node, como
+    ciudad-modelo.js). El juego la carga como `<script>` y `src/lib/economySim.js` es solo un
+    adaptador que re-exporta — la lógica económica YA NO está duplicada. (El catálogo de
+    misiones sí sigue duplicado; mismo patrón pendiente.)
+  - **Autoridad off/shadow/enforce en PUT /save** (`src/lib/autoridad.js`): env
+    `AUTORIDAD_ECONOMIA` > `config/remota.json` flags.autoridadEconomia (EN CALIENTE) >
+    `shadow` por defecto. La cota legacy de siempre sigue en todos los modos; la REFINADA
+    (`progresoPlausible`: sesión ≤8h + tope offline 10h) en shadow solo REGISTRA discrepancias
+    (tabla `discrepancias`, ver `npm run metricas`) y en enforce recorta el número del ranking
+    (nunca rechaza el guardado ni toca el progreso). **El paso a enforce lo decide el dueño.**
+    El primer guardado conserva su gracia y no se juzga.
+  - **Reset de contraseña**: `/password/olvidada` + `/password/restablecer` (código de un solo
+    uso guardado por hash, 30 min, revoca todas las sesiones). Transporte de email ABSTRACTO
+    (`src/lib/mailer.js`): el de defecto NO envía (loguea); el proveedor real = pendiente del
+    dueño. Rate limit extra en `/login`, `/register`, `/password/*`.
+  - **Concurrencia**: /save entero en transacción BEGIN IMMEDIATE; anti-replay = fusión
+    idempotente (probado con guardados simultáneos).
+  - Tablas nuevas (`discrepancias`, `password_resets`, `metricas_eventos`) con CREATE IF NOT
+    EXISTS: una BD vieja migra sola, cero cambios en tablas existentes.
 - Registro, guardado/carga, ranking mundial+país, clanes, y derechos RGPD (exportar/borrar/retirar consentimiento).
 - Auth = **email + contraseña** (hash con `scrypt` de `node:crypto`, sin dependencias nativas que compilar).
   `POST /register` exige contraseña; `POST /login` emite un token nuevo por cada
