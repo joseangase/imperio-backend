@@ -10,6 +10,7 @@ import { saveRouter } from './routes/save.js';
 import { leaderboardRouter } from './routes/leaderboard.js';
 import { clansRouter } from './routes/clans.js';
 import { missionsRouter } from './routes/missions.js';
+import { remoteConfigRouter } from './routes/remoteConfig.js';
 
 // createApp recibe la BD para poder inyectar una de test. Así el servidor es testeable.
 export function createApp(db) {
@@ -28,6 +29,7 @@ export function createApp(db) {
   app.use('/api', leaderboardRouter(queries));
   app.use('/api', clansRouter(queries));
   app.use('/api', missionsRouter(queries));
+  app.use('/api', remoteConfigRouter(config.configRemotaFile)); // pública, sin auth: solo flags/balance
 
   // 404 + manejador de errores homogéneo (no filtra detalles internos).
   app.use((_req, res) => res.status(404).json({ error: 'no_encontrado' }));

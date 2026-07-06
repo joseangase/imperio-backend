@@ -409,9 +409,10 @@ let misiones=null; // ver sección MISIONES más abajo
 let tutorialHecho=false, tutorialPaso=0; // ver sección TUTORIAL más abajo
 // jugador (spawn) se define en la sección CIUDAD PROCEDURAL, junto al bar 0.
 
-/* multiplicadores: prestigio (permanente) + boost temporal (×2, 30 min) */
+/* multiplicadores: prestigio (permanente) + boost temporal (×2, 30 min — ajustable por config
+   remota CFG.balance; el tope espejo del servidor es MULT_BOOST_MAX en economySim.js) */
 function multPasivo(){ return 1 + estrellas*0.05; }
-function multTotal(){ return multPasivo() * (Date.now()<boostHasta?2:1); }
+function multTotal(){ return multPasivo() * (Date.now()<boostHasta?CFG.balance.boostMult:1); }
 
 /* ---------- ENTRADAS ---------- */
 const teclas={up:false,down:false,left:false,right:false};
@@ -670,18 +671,21 @@ function abrirTienda(){ modalActivo=abrirTienda;
     h+='<div class="seccion">📲 '+L.tienda.app+'</div>';
     if(promptInstalacion)
       h+=`<div class="fila"><span class="txt">${L.tienda.instalarApp}</span><button onclick="instalarApp()">${L.tienda.instalar}</button></div>`;
-    if(Notificaciones.soportadas()){ const perm=Notificaciones.permiso(), notifOk=Notificaciones.activadas();
+    if(Notificaciones.soportadas() && CFG.flags.notificacionesActivas){ const perm=Notificaciones.permiso(), notifOk=Notificaciones.activadas();
       h+=`<div class="fila"><span class="txt">${L.tienda.notificaciones}</span><button onclick="activarNotificaciones()" ${notifOk||perm==='denied'?'disabled':''}>${notifOk?L.tienda.notifActivadas:(perm==='denied'?L.tienda.notifDenegadas:L.tienda.activar)}</button></div>`; }
   }
   h+='<div class="seccion">'+L.tienda.conseguirGemas+'</div>';
   PACKS.forEach((p,i)=>{ h+=`<div class="fila"><span class="txt">💎 ${p.g} ${L.tienda.gemas}</span>
     <button class="btnGema" onclick="comprarPack(${i})">${p.e}</button></div>`; });
-  h+=`<div class="fila"><span class="txt">${L.tienda.verAnuncio}</span><button onclick="verAnuncio()">+8 💎</button></div>`;
+  const anunciosOk=Monetizacion.anunciosDisponibles(CFG.flags.anunciosActivos); // apagable por config remota
+  if(anunciosOk) h+=`<div class="fila"><span class="txt">${L.tienda.verAnuncio}</span><button onclick="verAnuncio()">+8 💎</button></div>`;
   h+=`<div class="fila"><span class="txt">${L.tienda.invitarAmigo}</span><button onclick="invitarAmigos()" ${invitadoHecho?'disabled':''}>+40 💎</button></div>`;
   h+=`<div class="fila"><span class="txt">${L.tienda.compartirRedes}</span><button onclick="compartirRedes()" ${compartidoHecho?'disabled':''}>+20 💎</button></div>`;
-  h+='<div class="seccion">'+L.tienda.turbo+'</div>';
-  const act=Date.now()<boostHasta;
-  h+=`<div class="fila"><span class="txt">${L.tienda.boostAnuncio}</span><button onclick="boostAnuncio()" ${act?'disabled':''}>${act?L.tienda.activo:L.tienda.activar}</button></div>`;
+  if(anunciosOk){
+    h+='<div class="seccion">'+L.tienda.turbo+'</div>';
+    const act=Date.now()<boostHasta;
+    h+=`<div class="fila"><span class="txt">${L.tienda.boostAnuncio}</span><button onclick="boostAnuncio()" ${act?'disabled':''}>${act?L.tienda.activo:L.tienda.activar}</button></div>`;
+  }
   h+=`<div class="info">${L.tienda.infoComprar}</div>`;
   h+='<div class="seccion">'+L.tienda.aspectoJugador+'</div>';
   SKINS.forEach((s,i)=>{ const propia=skinsPropias.has(i), eq=skinActual===i;
@@ -704,7 +708,7 @@ function compartirRedes(){ if(compartidoHecho)return; compartidoHecho=true; gema
   if(navigator.share) navigator.share({title:L.meta.titulo,text:L.compartir.general}).catch(()=>{}); abrirTienda(); }
 function boostAnuncio(){ if(Date.now()<boostHasta)return; const b=event.target; b.textContent=L.tienda.viendo; b.disabled=true;
   Monetizacion.mostrarAnuncioRecompensado('boost').then(r=>{
-    if(r.ok) boostHasta=Date.now()+30*60*1000; abrirTienda(); }); }
+    if(r.ok) boostHasta=Date.now()+CFG.balance.boostMinutos*60*1000; abrirTienda(); }); }
 function comprarSkin(i){ const s=SKINS[i]; if(gemas>=s.coste){ gemas-=s.coste; skinsPropias.add(i); skinActual=i; registrarProgresoCosmetico(); abrirTienda(); } }
 function equiparSkin(i){ skinActual=i; abrirTienda(); }
 
@@ -947,10 +951,10 @@ document.addEventListener('visibilitychange', ()=>{
     // activó los avisos en la Tienda y de verdad hay ingreso pasivo que acumular).
     if(ingresosPorSeg()>0) Notificaciones.programarBoteLleno(L.notificaciones ?
       {titulo:L.notificaciones.boteLlenoTitulo, cuerpo:L.notificaciones.boteLlenoCuerpo} :
-      {titulo:'Imperio de Bares', cuerpo:''});
+      {titulo:'Imperio de Bares', cuerpo:''}, CFG.balance.topeOfflineHoras*3600*1000);
   }
   else{ Notificaciones.cancelarBoteLleno(); const seg=(Date.now()-ultimaActividad)/1000;
-    if(seg>10){ const g=Math.floor(ingresosPorSeg()*Math.min(seg,36000)*multPasivo());
+    if(seg>10){ const g=Math.floor(ingresosPorSeg()*Math.min(seg,CFG.balance.topeOfflineHoras*3600)*multPasivo());
       if(g>0){ dinero+=g; totalGanado+=g; totalRun+=g; modalActivo=null; abrirModal(L.bienvenida.titulo,
         `<div class="info">${L.bienvenida.info}</div>
          <div class="fila"><span class="ic">💰</span><span class="txt">${L.bienvenida.hasGanado}</span><b>${fmt(g)} €</b></div>`); } }
@@ -986,6 +990,26 @@ async function api(method,path,body){
     return data;
   } finally { clearTimeout(to); }
 }
+
+/* ---------- CONFIG REMOTA (GET /api/config) ----------
+   Flags de features + balance servidos por el backend para poder cambiar comportamiento SIN
+   re-publicar la app (ver config/remota.json en el repo del backend). Estos DEFECTOS son los
+   valores "de fábrica": si el servidor no responde (offline, file://), el juego funciona igual
+   que siempre con ellos. OJO lógica duplicada: boostMult también está acotado en el servidor
+   (MULT_BOOST_MAX en src/lib/economySim.js) — si algún día se sube por config remota hay que
+   subir también ese tope, o el anti-cheat recortará los ingresos del boost. */
+const CFG={
+  flags:{ tutorialActivo:true, eventosActivos:true, anunciosActivos:true, notificacionesActivas:true },
+  balance:{ boostMult:2, boostMinutos:30, topeOfflineHoras:10 },
+};
+async function cargarConfigRemota(){
+  try{ const r=await api('GET','/config');
+    if(r&&r.flags) Object.assign(CFG.flags, r.flags);
+    if(r&&r.balance) Object.assign(CFG.balance, r.balance);
+    $('btnMisiones').style.display = CFG.flags.eventosActivos ? '' : 'none';
+  }catch{ /* sin servidor: valores de fábrica */ }
+}
+cargarConfigRemota();
 
 /* Serializar / aplicar partida (para nube y caché local).
    `ts` = cuándo se tomó esta foto: el servidor lo usa SOLO para decidir entre preferencias que no
@@ -1036,7 +1060,9 @@ addEventListener('offline', ()=>{ online=false; });
 
 function iniciarPartida(){ if(!autosaveTimer) autosaveTimer=setInterval(guardarNube, 45000); asegurarMisionesActualizadas();
   reintentarGuardadoPendiente(); // por si quedó un guardado sin confirmar de una sesión anterior
-  if(!tutorialHecho) mostrarPasoTutorial(1); else abrirDiario(); }
+  // tutorialActivo = interruptor remoto de emergencia (config remota); no toca el diseño del
+  // tutorial (EN PAUSA, ver CLAUDE.md), solo permite no lanzarlo sin re-publicar.
+  if(!tutorialHecho && CFG.flags.tutorialActivo) mostrarPasoTutorial(1); else abrirDiario(); }
 
 /* Registro / login (misma cuenta desde varios dispositivos) */
 const reEmail=/^[^\s@]+@[^\s@]+\.[^\s@]+$/;

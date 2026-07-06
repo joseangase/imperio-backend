@@ -1,0 +1,15 @@
+{
+  "_comentario": "Config remota del juego (GET /api/config). Se relee en CADA petición: edita, guarda, y el próximo arranque de cualquier cliente ya la recibe — sin reiniciar el servidor ni re-publicar la app. Lo que borres de aquí vuelve a su valor por defecto (src/routes/remoteConfig.js).",
+  "flags": {
+    "tutorialActivo": true,
+    "eventosActivos": true,
+    "anunciosActivos": true,
+    "notificacionesActivas": true
+  },
+  "balance": {
+    "boostMult": 2,
+    "boostMinutos": 30,
+    "topeOfflineHoras": 10
+  },
+  "version": 1
+}

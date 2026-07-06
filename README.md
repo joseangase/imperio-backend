@@ -26,6 +26,7 @@ docker compose up --build
 | Método | Ruta | Auth | Qué hace |
 |---|---|---|---|
 | GET | `/api/health` | — | Comprobar que vive |
+| GET | `/api/config` | — | Config remota: flags de features + balance (ver sección abajo) |
 | POST | `/api/register` | — | Crea cuenta (email oblig., `adsConsent` opcional) → devuelve `token` |
 | GET | `/api/me` | Bearer | Perfil |
 | PATCH | `/api/consent` | Bearer | Conceder/**retirar** consentimiento de publicidad |
@@ -42,6 +43,21 @@ docker compose up --build
 | GET | `/api/clans-leaderboard` | — | Ranking de clanes |
 
 Autenticación: `Authorization: Bearer <token>` (el `token` que devuelve `/register`).
+
+## Config remota (cambiar el juego sin re-publicar)
+`GET /api/config` sirve flags de features y parámetros de balance que el juego lee al arrancar
+(`config/remota.json`, editable **en caliente**: el servidor lo relee en cada petición).
+
+Para cambiar un valor sin re-publicar la app:
+1. Edita `config/remota.json` (p. ej. `"anunciosActivos": false` para apagar los anuncios).
+2. Guarda. Ya está — no hay que reiniciar el servidor: el próximo arranque de cualquier cliente
+   recibe el valor nuevo. Si un cliente no puede conectar, usa sus valores de fábrica (los mismos
+   que los defectos de `src/routes/remoteConfig.js`).
+
+Flags: `tutorialActivo`, `eventosActivos` (misiones), `anunciosActivos`, `notificacionesActivas`.
+Balance: `boostMult`, `boostMinutos`, `topeOfflineHoras`. ⚠️ `boostMult` está espejado en el
+anti-cheat del servidor (`MULT_BOOST_MAX` en `src/lib/economySim.js`): si lo subes por config
+remota, sube también ese tope o el servidor recortará los ingresos del boost.
 
 ## Conectar el juego
 Usa `client-sdk.js` (incluido). Engancha `Imperio.registrar(...)` al botón de registro del HTML y llama a `Imperio.guardar(estado, totalGanado)` cada 30–60 s.

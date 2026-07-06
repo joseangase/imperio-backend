@@ -29,6 +29,14 @@ const ok = (cond, msg) => { console.log(`${cond ? '✅' : '❌'} ${msg}`); if (!
 try {
   ok((await call('GET', '/health')).data.ok === true, 'health responde');
 
+  // Config remota: pública, con flags + balance, y con defectos sanos aunque falte el archivo
+  // (los defectos ante archivo ausente/roto los garantiza remoteConfig.js con su try/catch).
+  const cfg = await call('GET', '/config');
+  ok(cfg.status === 200 && cfg.data.flags && typeof cfg.data.flags.anunciosActivos === 'boolean',
+    'config remota: responde con flags');
+  ok(cfg.data.balance && cfg.data.balance.boostMult === 2 && cfg.data.balance.topeOfflineHoras === 10,
+    'config remota: balance con los valores de fábrica');
+
   // Registro (con y sin consentimiento) + validaciones
   const A = await call('POST', '/register', { body: { email: 'ana@bar.es', password: 'panecillo1', name: 'Ana', country: 'ES', adsConsent: true } });
   ok(A.status === 201 && A.data.token, 'registro Ana (consiente publicidad)');
