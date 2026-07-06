@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Imperio de Bares</string>
+    <string name="title_activity_main">Imperio de Bares</string>
+    <string name="package_name">com.CAMBIAME.imperiodebares</string>
+    <string name="custom_url_scheme">com.CAMBIAME.imperiodebares</string>
+</resources>

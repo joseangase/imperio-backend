@@ -1,0 +1,15 @@
+{
+  "appId": "com.CAMBIAME.imperiodebares",
+  "appName": "Imperio de Bares",
+  "webDir": "www",
+  "backgroundColor": "#0a0908",
+  "android": {
+    "allowMixedContent": false
+  },
+  "ios": {
+    "contentInset": "never"
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}
