@@ -25,6 +25,8 @@
      reales de mañana se enchufan dentro de esos archivos sin tocar el juego. -->
 <script src="monetizacion.js"></script>
 <script src="notificaciones.js"></script>
+<!-- Modelo de ciudad (lógica pura, compartida con los tests de Node — ver ARQUITECTURA-CIUDAD.md) -->
+<script src="ciudad-modelo.js"></script>
 <style>
   :root{
     /* Interfaz (paleta existente, sin cambios) */
@@ -235,6 +237,7 @@ const TILE=32, VW=15, VH=10, PASO_MS=140, G_UP=5.5;
    gris frío a tierra cálida (antes '#6d6d6d'/'#4a4a4a'/'#3a3a3a'); casa/tejado rotan por
    índice de bar para que la manzana no se vea uniforme. */
 const COL={ cesped:'#3f6b3a',cesped2:'#396235',asfalto:'#6f6a60',asfalto2:'#78736a',acera:'#9a948a',
+  plaza:'#a49a86',plaza2:'#9c9280', // suelo de plaza/parque: tierra clara cálida, distinta de la acera
   arbol:'#2e7d32',arbolT:'#1f5a23',tronco:'#5a3a22',farola:'#2b2b2b',luz:'#ffe08a',
   casa:['#c9a97a','#b08a5e','#d9b98a'], tejado:['#8b3a2f','#7a4a2b'] };
 
@@ -306,95 +309,85 @@ function actualizarTextosEstaticos(){
   actualizarModoUI(); // regIntro / placeholder de contraseña / btnEntrar / btnToggleModo según modoLogin
 }
 
-/* ---------- CIUDAD PROCEDURAL: manzanas por parcelas ----------
-   Todo el mapa sale de UNA matriz de parcelas (PARCELAS_ESPECIALES) recorrida en orden raster
-   (arriba-izq → abajo-der) por construirCiudad(). Un futuro editor solo tendría que cambiar qué
-   hay en cada índice (o qué bar cae en qué hueco) y volver a llamar a construirCiudad(): nada de
-   posiciones sueltas por el código. Los 20 bares llenan las parcelas libres en ese mismo orden;
-   como ya están ordenados de barato (0) a élite (19) por su propio coste (TRASPASO), el barrio
-   barato queda junto al spawn (arriba-izq) y el de élite en la esquina opuesta (abajo-der), sin
-   tener que codificar "distritos" aparte. */
-const N_BARES=20;
+/* ---------- CIUDAD DATA-DRIVEN (modelo en ciudad-modelo.js, ver ARQUITECTURA-CIUDAD.md) ----------
+   `mapaActual` (formato de state.mapa) es la ÚNICA fuente de verdad de la colocación: terreno +
+   posiciones de bares/deco. aplicarMapa() deriva de él las estructuras de runtime (rejilla de
+   tiles para render/colisión, listas de props, posiciones de DEF_BARES). La IDENTIDAD de cada
+   bar (nombre, temática, economía, abierto) vive en DEF_BARES y NUNCA la toca el mapa/editor:
+   el índice i es el vínculo entre identidad y colocación. */
+const N_BARES=CiudadModelo.N_BARES;
+const ANCHO=CiudadModelo.ANCHO, ALTO=CiudadModelo.ALTO;
+const BW=CiudadModelo.TAM_BAR.w, BH=CiudadModelo.TAM_BAR.h;
 const TRASPASO=[]; for(let i=0;i<N_BARES;i++) TRASPASO.push(i===0?0:Math.round(2000*Math.pow(2.6,i-1)));
 function upsDe(i){ const t=i+1; return FUENTES.map(f=>({k:f.k,ic:f.ic,nom:f.nom,tipo:f.tipo,
   cant:f.cant(t), coste:Math.round(f.c0*Math.pow(G_UP,i)), mult:f.mult, n:0})); }
 
-const COLS_MANZANAS=6, FILAS_MANZANAS=5, N_PARCELAS=COLS_MANZANAS*FILAS_MANZANAS;
-const PARCELA_W=7, PARCELA_H=6, CALLE_W=3, MX=2, MY=2, BW=5, BH=4;
-const ANCHO=MX+COLS_MANZANAS*(PARCELA_W+CALLE_W)+1, ALTO=MY+FILAS_MANZANAS*(PARCELA_H+CALLE_W)+1;
-// Índice raster (r*COLS_MANZANAS+c) → parcelas que NO son bar: casa decorativa o plaza/parque.
-// Repartidas por el medio (no al final) para no romper el degradado barato→élite de los bares.
-const PARCELAS_ESPECIALES={ 2:'casa',5:'casa',8:'plaza',11:'casa',14:'casa',
-  16:'casa',19:'casa',21:'plaza',23:'casa',25:'casa' };
+// Identidad de bares (economía): se crea UNA sola vez. La posición (x,y,doorX,entrada) la
+// rellena aplicarMapa() a partir de mapaActual.bares[i].
+const DEF_BARES=[];
+for(let i=0;i<N_BARES;i++) DEF_BARES.push({ nombre:NOMBRES[i], color:PALETA[i%PALETA.length],
+  abierto:i===0, traspaso:TRASPASO[i], base:i+1, tema:0, ups:upsDe(i),
+  x:0,y:0,w:BW,h:BH,doorX:0,entrada:{x:0,y:0},
+  humo:{particulas:[],acumulador:Math.random()*900}, toldoFase:Math.random()*1000 });
 
-const mapa=[]; const DEF_BARES=[]; const CASAS=[]; const PLAZAS=[]; const FAROLAS=[]; const BANCOS=[]; const MACETAS=[];
-function construirCiudad(){
-  mapa.length=0; DEF_BARES.length=0; CASAS.length=0; PLAZAS.length=0; FAROLAS.length=0; BANCOS.length=0; MACETAS.length=0;
-  for(let y=0;y<ALTO;y++){ const f=[]; for(let x=0;x<ANCHO;x++)
-    f.push((x===0||y===0||x===ANCHO-1||y===ALTO-1)?2:0); mapa.push(f); }
-  // Calles: bandas completas de CALLE_W tiles entre filas/columnas de parcelas (no tras la última).
-  for(let r=0;r<FILAS_MANZANAS-1;r++){ const y0=MY+r*(PARCELA_H+CALLE_W)+PARCELA_H;
-    for(let y=y0;y<y0+CALLE_W;y++) for(let x=1;x<ANCHO-1;x++) mapa[y][x]=3; }
-  for(let c=0;c<COLS_MANZANAS-1;c++){ const x0=MX+c*(PARCELA_W+CALLE_W)+PARCELA_W;
-    for(let x=x0;x<x0+CALLE_W;x++) for(let y=1;y<ALTO-1;y++) mapa[y][x]=3; }
-  // Farolas: una en el centro de cada cruce de calles (mobiliario urbano + luz nocturna, ver EFECTOS).
-  for(let r=0;r<FILAS_MANZANAS-1;r++) for(let c=0;c<COLS_MANZANAS-1;c++){
-    const fx=MX+c*(PARCELA_W+CALLE_W)+PARCELA_W+1, fy=MY+r*(PARCELA_H+CALLE_W)+PARCELA_H+1;
-    mapa[fy][fx]=4; FAROLAS.push({x:fx,y:fy});
-  }
+let mapaActual=CiudadModelo.crearMapaPorDefecto();
 
-  let siguienteBar=0;
-  for(let idx=0;idx<N_PARCELAS;idx++){
-    const r=Math.floor(idx/COLS_MANZANAS), c=idx%COLS_MANZANAS;
-    const x=MX+c*(PARCELA_W+CALLE_W)+1, y=MY+r*(PARCELA_H+CALLE_W)+1; // +1 = margen/acera de la parcela
-    const tipo=PARCELAS_ESPECIALES[idx];
-    if(tipo==='plaza'){ PLAZAS.push({x,y,w:BW,h:BH});
-      // Mobiliario de la plaza: bancos (bloquean, borde inferior) y macetas (decorativas, esquinas
-      // superiores) — no ocupan el centro de la parcela, así nunca estorban el paso.
-      BANCOS.push({x:x+1,y:y+BH-1}); BANCOS.push({x:x+BW-2,y:y+BH-1});
-      MACETAS.push({x:x,y:y}); MACETAS.push({x:x+BW-1,y:y});
-      continue; }
-    if(tipo==='casa'){ CASAS.push({x,y,w:BW,h:BH,variante:CASAS.length});
-      for(let yy=y;yy<y+BH;yy++) for(let xx=x;xx<x+BW;xx++) mapa[yy][xx]=1;
-      continue; }
-    const i=siguienteBar++; if(i>=N_BARES) continue; // no debería pasar: 20 parcelas libres exactas
-    const doorX=x+2;
-    DEF_BARES.push({ nombre:NOMBRES[i], x,y,w:BW,h:BH, doorX, color:PALETA[i%PALETA.length],
-      abierto:i===0, traspaso:TRASPASO[i], base:i+1, tema:0, ups:upsDe(i),
-      humo:{particulas:[],acumulador:Math.random()*900}, toldoFase:Math.random()*1000 });
+/* Rejilla de tiles de runtime (render + colisión). Códigos: 0 césped, 3 asfalto, 6 acera,
+   7 plaza, 1 edificio, 2 árbol, 4 farola, 5 banco, 10+i puerta del bar i. Derivada SIEMPRE
+   de mapaActual por aplicarMapa(); no se edita a mano. */
+const mapa=[]; const CASAS=[]; const FAROLAS=[]; const BANCOS=[]; const MACETAS=[];
+const COD_TERRENO={'.':0,'a':3,'c':6,'p':7};
+function aplicarMapa(m){
+  mapaActual=m;
+  mapa.length=0; CASAS.length=0; FAROLAS.length=0; BANCOS.length=0; MACETAS.length=0;
+  for(let y=0;y<ALTO;y++) mapa.push([...m.terreno[y]].map(ch=>COD_TERRENO[ch]??0));
+  for(const e of m.deco){
+    if(e.t==='casa'){ CASAS.push({x:e.x,y:e.y,w:BW,h:BH,variante:e.v||0});
+      for(let yy=e.y;yy<e.y+BH;yy++) for(let xx=e.x;xx<e.x+BW;xx++) mapa[yy][xx]=1; }
+    else if(e.t==='arbol') mapa[e.y][e.x]=2;
+    else if(e.t==='farola'){ mapa[e.y][e.x]=4; FAROLAS.push({x:e.x,y:e.y}); }
+    else if(e.t==='banco'){ mapa[e.y][e.x]=5; BANCOS.push({x:e.x,y:e.y}); }
+    else if(e.t==='maceta') MACETAS.push({x:e.x,y:e.y});
   }
-  DEF_BARES.forEach((b,i)=>{ for(let y=b.y;y<b.y+b.h;y++) for(let x=b.x;x<b.x+b.w;x++) mapa[y][x]=1;
-    mapa[b.y+b.h][b.doorX]=10+i; b.entrada={x:b.doorX,y:b.y+b.h+1}; });
-  BANCOS.forEach(banco=>{ mapa[banco.y][banco.x]=5; });
+  // Bares al final (sus puertas mandan sobre cualquier deco mal colocada; el editor no deja
+  // guardar esas situaciones de todos modos, esto es solo robustez de carga).
+  m.bares.forEach((c,i)=>{ const b=DEF_BARES[i];
+    b.x=c.x; b.y=c.y; b.doorX=c.x+c.puerta;
+    for(let yy=b.y;yy<b.y+b.h;yy++) for(let xx=b.x;xx<b.x+b.w;xx++) mapa[yy][xx]=1;
+    mapa[b.y+b.h][b.doorX]=10+i; b.entrada={x:b.doorX,y:b.y+b.h+1};
+  });
 }
-construirCiudad();
+aplicarMapa(mapaActual);
 
 const BLOQUEA=new Set([1,2,4,5]); const esPuerta=c=>c>=10 && c<10+N_BARES;
 const bares={}; DEF_BARES.forEach((b,i)=>bares[10+i]=b);
 
-// Spawn: junto a la puerta del bar 0 (el barato, abierto por defecto), mirando hacia él.
-const jugador={ tx:DEF_BARES[0].entrada.x, ty:DEF_BARES[0].entrada.y,
-  px:DEF_BARES[0].entrada.x*TILE, py:DEF_BARES[0].entrada.y*TILE,
+// Spawn: delante de la puerta del bar 0 (lo decide el modelo, coherente con el BFS).
+const spawn0=CiudadModelo.spawnDe(mapaActual);
+const jugador={ tx:spawn0.x, ty:spawn0.y, px:spawn0.x*TILE, py:spawn0.y*TILE,
   mirando:'up', moviendo:false, ox:0,oy:0,dx:0,dy:0,t:0 };
 
-/* Verificación de transitabilidad: BFS desde el spawn sobre las mismas reglas de movimiento
-   (BLOQUEA) para confirmar que las 20 puertas son alcanzables a pie. Barato (~N tiles) y se deja
-   como red de seguridad permanente: si el futuro editor desconecta un bar sin querer, avisa por
-   consola en vez de fallar en silencio. */
+// Si el mapa cambia debajo del jugador (cargar partida con mapa propio, guardar en el editor)
+// y su casilla queda bloqueada, se le recoloca en el spawn — nunca atrapado dentro de un muro.
+function asegurarJugadorLibre(){
+  const c=mapa[jugador.ty]&&mapa[jugador.ty][jugador.tx];
+  if(c===undefined || BLOQUEA.has(c)){ const s=CiudadModelo.spawnDe(mapaActual);
+    jugador.tx=s.x; jugador.ty=s.y; jugador.px=s.x*TILE; jugador.py=s.y*TILE; jugador.moviendo=false; }
+}
+
+/* Transitabilidad: delega en el modelo (misma lógica pura que prueba test/ciudad.mjs y que
+   usará el editor para NO dejar guardar mapas con bares aislados). */
 function verificarTransitabilidad(){
-  const anda=(x,y)=> x>=0&&y>=0&&x<ANCHO&&y<ALTO && !BLOQUEA.has(mapa[y][x]);
-  const inicio={x:jugador.tx,y:jugador.ty};
-  const visto=new Set([inicio.y*ANCHO+inicio.x]); const cola=[inicio];
-  while(cola.length){ const {x,y}=cola.shift();
-    for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){ const nx=x+dx, ny=y+dy;
-      if(!anda(nx,ny)) continue; const k=ny*ANCHO+nx; if(visto.has(k)) continue;
-      visto.add(k); cola.push({x:nx,y:ny}); } }
-  const inaccesibles=DEF_BARES.filter(b=>!visto.has(b.entrada.y*ANCHO+b.entrada.x));
-  if(inaccesibles.length) console.warn('⚠️ Bares no alcanzables a pie desde el spawn:', inaccesibles.map(b=>b.nombre));
-  else console.log(`✅ Ciudad transitable: ${DEF_BARES.length}/${DEF_BARES.length} puertas alcanzables desde el spawn.`);
-  return inaccesibles;
+  const r=CiudadModelo.transitabilidad(mapaActual);
+  if(!r.ok) console.warn('⚠️ Bares no alcanzables a pie desde el spawn:', r.inaccesibles.map(i=>DEF_BARES[i].nombre));
+  else console.log(`✅ Ciudad transitable: ${N_BARES}/${N_BARES} puertas alcanzables desde el spawn.`);
+  return r;
 }
 verificarTransitabilidad();
+
+// Recarga completa de la ciudad en runtime (cargar mapa guardado / guardar desde el editor).
+// Definida aquí; llama a piezas declaradas más abajo (cache, peatones) — solo usarla tras la carga.
+function recargarCiudad(m){ aplicarMapa(m); asegurarJugadorLibre(); construirCacheCiudad(); inicializarPeatones(); verificarTransitabilidad(); }
 // inicializarPeatones()/construirCacheCiudad() se llaman más abajo, tras la sección DIBUJO
 // (dependen de PEATONES/cacheCiudad, declarados ahí — llamarlas aquí caería en su TDZ).
 
@@ -471,11 +464,7 @@ function fmt(n){ n=Math.floor(n); if(n<1000)return ''+n;
   if(n<1e12)return (n/1e9).toFixed(1).replace('.0','')+'B'; return (n/1e12).toFixed(1).replace('.0','')+'T'; }
 function camara(){ let cx=jugador.px-(VW*TILE)/2+TILE/2, cy=jugador.py-(VH*TILE)/2+TILE/2;
   cx=Math.max(0,Math.min(cx,ANCHO*TILE-VW*TILE)); cy=Math.max(0,Math.min(cy,ALTO*TILE-VH*TILE)); return {cx,cy}; }
-/* Acera: anillo de 1 casilla de hierba pegada a una fachada de edificio, para leerse como
-   "ciudad" (ESTETICA.md §5). Solo afecta al render; no toca mapa/colisión. */
-function esAcera(x,y){ const vecino=(dx,dy)=>{ const nx=x+dx,ny=y+dy;
-    return nx>=0&&ny>=0&&nx<ANCHO&&ny<ALTO&&mapa[ny][nx]===1; };
-  return vecino(1,0)||vecino(-1,0)||vecino(0,1)||vecino(0,-1); }
+/* La acera ya no se deriva: es terreno explícito ('c') en mapaActual — el editor la pinta. */
 
 /* ---------- EFECTOS (funciones reutilizables — la fase de interiores de bar las reutilizará) ----------
    Nada de lógica de juego aquí dentro: solo helpers genéricos de dibujo/animación. */
@@ -515,9 +504,12 @@ function dibujarPersona(g,jx,jy,S,mirando,bob){ jy+=bob||0;
    nunca por frame) — ver aplicarEstado()/hacerReforma()/compra de traspaso. */
 let cacheCiudad=null, ctxCache=null;
 function dibujarSueloCache(){ for(let y=0;y<ALTO;y++) for(let x=0;x<ANCHO;x++){
-  const sx=x*TILE, sy=y*TILE, c=mapa[y][x], par=(x+y)%2===0;
-  if(c===3||c===4||esPuerta(c)){ ctxCache.fillStyle=par?COL.asfalto:COL.asfalto2; ctxCache.fillRect(sx,sy,TILE,TILE); }
-  else if((c===0||c===5)&&esAcera(x,y)){ ctxCache.fillStyle=COL.acera; ctxCache.fillRect(sx,sy,TILE,TILE); }
+  const sx=x*TILE, sy=y*TILE, c=mapa[y][x], ch=mapaActual.terreno[y][x], par=(x+y)%2===0;
+  // Suelo base: sale del TERRENO del modelo (no del código de tile: un árbol/banco/farola se
+  // apoya sobre el terreno que tenga debajo, sea césped, acera o asfalto).
+  if(ch==='a'){ ctxCache.fillStyle=par?COL.asfalto:COL.asfalto2; ctxCache.fillRect(sx,sy,TILE,TILE); }
+  else if(ch==='c'){ ctxCache.fillStyle=COL.acera; ctxCache.fillRect(sx,sy,TILE,TILE); }
+  else if(ch==='p'){ ctxCache.fillStyle=par?COL.plaza:COL.plaza2; ctxCache.fillRect(sx,sy,TILE,TILE); }
   else{ ctxCache.fillStyle=par?COL.cesped:COL.cesped2; ctxCache.fillRect(sx,sy,TILE,TILE);
     if((x*7+y*13)%5===0){ ctxCache.fillStyle='rgba(255,255,255,.05)'; ctxCache.fillRect(sx+6,sy+8,3,3);} }
   if(c===2){ ctxCache.fillStyle=COL.tronco; ctxCache.fillRect(sx+TILE/2-3,sy+16,6,12);
@@ -1018,6 +1010,7 @@ cargarConfigRemota();
    se pierde por un guardado viejo o repetido. */
 function serializarEstado(){ return { v:4, ts:Date.now(), dinero, gemas, estrellas, boostHasta, totalGanado, totalRun, racha,
   skinActual, skins:[...skinsPropias], temas:[...temasPropios], misiones, tutorialHecho,
+  mapa: mapaActual, // colocaciones + terreno de la ciudad (campo opcional: un cliente viejo lo ignora)
   bares: DEF_BARES.map(b=>({ ab:b.abierto, tema:b.tema, nom:b.nombre, n:b.ups.map(u=>u.n) })) }; }
 function aplicarEstado(s){ if(!s||s.v!==4) return false;
   dinero=s.dinero||0; gemas=s.gemas||0; estrellas=s.estrellas||0; boostHasta=s.boostHasta||0;
@@ -1027,7 +1020,12 @@ function aplicarEstado(s){ if(!s||s.v!==4) return false;
   misiones=s.misiones||null; tutorialHecho=!!s.tutorialHecho;
   (s.bares||[]).forEach((bs,i)=>{ const b=DEF_BARES[i]; if(!b)return; b.abierto=!!bs.ab; b.tema=bs.tema||0;
     if(bs.nom) b.nombre=bs.nom; (bs.n||[]).forEach((n,ui)=>{ if(b.ups[ui]) b.ups[ui].n=n; }); });
-  construirCacheCiudad(); // qué bares están abiertos pudo cambiar (carga inicial o fusión de otro dispositivo)
+  // MIGRACIÓN SIN PÉRDIDA: partidas de antes de los mapas personalizados no traen s.mapa (o
+  // podría venir corrupto): se les deja el mapa por defecto ya aplicado al arrancar, y TODO lo
+  // demás (dinero, bares abiertos, niveles...) se aplica igual que siempre (código de arriba,
+  // intacto). Si trae un mapa válido, se recarga la ciudad con él.
+  if(s.mapa && CiudadModelo.validarMapa(s.mapa).ok) recargarCiudad(s.mapa);
+  else construirCacheCiudad(); // qué bares están abiertos pudo cambiar (carga inicial o fusión)
   return true; }
 function cargarLocal(){ const c=lsGet('imperio_estado'); if(c){ try{ return aplicarEstado(JSON.parse(c)); }catch{} } return false; }
 

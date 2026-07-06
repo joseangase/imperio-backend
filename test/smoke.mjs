@@ -128,8 +128,10 @@ try {
   ok(tPC && tPC !== tMovil, 'Uma inicia sesión también en el "PC" (token distinto, misma cuenta)');
 
   // Móvil: sube el Grifo, dinero/gemas propios, nombra el bar, y NO ha hecho el tutorial todavía.
+  // Además trae un mapa personalizado de la ciudad (marcador mínimo: el backend no lo interpreta).
   backdatar(U.data.playerId, 7200);
-  const estadoMovil = { dinero: 100, gemas: 20, ts: 1000,
+  const mapaMovil = { v: 1, marca: 'mapa-del-movil' };
+  const estadoMovil = { dinero: 100, gemas: 20, ts: 1000, mapa: mapaMovil,
     bares: [{ ab: true, n: [1, 10, 0, 0, 0, 0, 0], nom: 'Bar del Móvil', tema: 0 }], tutorialHecho: false };
   const saveMovil = await call('PUT', '/save', { token: tMovil, body: { state: estadoMovil, totalGanado: 1000 } });
   ok(saveMovil.data.ok && saveMovil.data.totalGanado === 1000, 'el móvil guarda su progreso (sin conexión hasta ahora)');
@@ -148,6 +150,8 @@ try {
   ok(savePC.data.state.tutorialHecho === true, 'fusión: tutorialHecho = OR (true en cuanto uno de los dos lo tenga)');
   ok(bFusion.nom === 'Bar del PC' && bFusion.tema === 1,
     'fusión: nombre/tema del bar (preferencia, no progreso) los decide el guardado más reciente (ts mayor)');
+  ok(savePC.data.state.mapa && savePC.data.state.mapa.marca === 'mapa-del-movil',
+    'fusión: el mapa de ciudad se CONSERVA aunque el guardado más reciente (PC) no traiga mapa');
 
   // El móvil reconecta y reenvía su guardado ANTIGUO (mismo ts de antes, ya desfasado). No debe
   // borrar nada de lo que aportó el PC mientras tanto — la fusión es segura de reintentar.
@@ -159,6 +163,18 @@ try {
   ok(saveMovilReconecta.data.state.tutorialHecho === true, 'reconectar con datos viejos no "deshace" el tutorial ya completado');
   ok(bReconecta.nom === 'Bar del PC', 'reconectar con datos viejos no pisa el nombre más reciente puesto desde el PC');
   ok(saveMovilReconecta.data.totalGanado === 1500, 'totalGanado sigue su propia regla de siempre (nunca baja) durante la fusión');
+
+  // Mapa como PREFERENCIA por ts (nunca mezcla): un guardado MÁS RECIENTE con otro mapa gana entero.
+  backdatar(U.data.playerId, 7200);
+  const savePCMapa = await call('PUT', '/save', { token: tPC,
+    body: { state: { ...estadoPC, ts: 3000, mapa: { v: 1, marca: 'mapa-del-pc' } }, totalGanado: 1500 } });
+  ok(savePCMapa.data.state.mapa.marca === 'mapa-del-pc',
+    'fusión: un mapa más reciente (ts mayor) sustituye ENTERO al anterior (preferencia, no mezcla)');
+  backdatar(U.data.playerId, 7200);
+  const saveMovilViejoMapa = await call('PUT', '/save', { token: tMovil,
+    body: { state: estadoMovil, totalGanado: 1200 } }); // ts 1000, mapa viejo
+  ok(saveMovilViejoMapa.data.state.mapa.marca === 'mapa-del-pc',
+    'fusión: reenviar un guardado viejo con mapa antiguo NO pisa el mapa más reciente');
 
   // Y lo mismo se ve al cargar desde cualquiera de los dos dispositivos.
   const loadFinalMovil = await call('GET', '/save', { token: tMovil });
