@@ -102,7 +102,7 @@
     // pasivo entero: cota generosa a propósito (el auto es solo una parte).
     const efT = efectosTalentos(sanearTalentos(state?.talentos, estrellas));
     const mult = multPasivo(estrellas) * MULT_BOOST_MAX * Math.max(1, multEvento || 1);
-    return (ingresoPasivoTotalPorSeg(state?.bares, multsPersonal) * efT.pasivoMult * efT.autoMult
+    return (ingresoPasivoTotalPorSeg(state?.bares, multsPersonal) * efT.pasivoMult * efT.autoMult * factorRecetarioCota(state?.recetario)
           + porClicTotalDeAbiertos(state?.bares, multsPersonal) * MAX_CLICS_POR_SEG * efT.clicMult) * mult;
   }
   function acotarTotalGanado({ anterior, propuesto, state, dtSeg, multEvento, multsPersonal }) {
@@ -122,7 +122,7 @@
     const estrellas = Math.max(0, Math.min(estrellasReclamadas, estrellasMaximasPlausibles(totalGanadoHistorico)));
     const base = multPasivo(estrellas) * Math.max(1, multEvento || 1); // factor live-ops (dato compartido)
     const efT = efectosTalentos(sanearTalentos(state?.talentos, estrellas)); // talentos saneados (ver techo)
-    const pasivo = ingresoPasivoTotalPorSeg(state?.bares, multsPersonal) * efT.pasivoMult * efT.autoMult;
+    const pasivo = ingresoPasivoTotalPorSeg(state?.bares, multsPersonal) * efT.pasivoMult * efT.autoMult * factorRecetarioCota(state?.recetario);
     const clic = porClicTotalDeAbiertos(state?.bares, multsPersonal) * MAX_CLICS_POR_SEG * efT.clicMult;
     const activo = Math.min(dt, SESION_MAX_SEG);
     const pasivoSeg = Math.min(dt, SESION_MAX_SEG + TOPE_OFFLINE_SEG + efT.topeOfflineExtraSeg);
@@ -250,6 +250,70 @@
   const recompensaPedido = (state) =>
     ({ euros: Math.max(50, Math.round(30 * ingresoPasivoTotalPorSeg(state?.bares))), gemas: 1 });
 
+
+  /* ---------- RECETARIO (ARQUITECTURA-RECETARIO.md) ----------
+     40 recetas (2/bar) que se DESCUBREN jugando (jamás dinero real). Condiciones verificables
+     contra el guardado del servidor. Bonus micro: +2% pasivo al bar temático; colección
+     completa: +3% global. Techo total ×1.137 < RECETARIO_MULT_MAX (contrato-test). */
+  const RECETARIO_MULT_MAX = 1.15, RECETA_BONUS_BAR = 1.02, COLECCION_BONUS = 1.03;
+  const NOMBRES_RECETAS_A = ['Caña al Vuelo','Vermut de Grifo','Tinto Bravo','Sol y Sombra','Piscina del Puerto',
+    'Rebujito Eterno','Carajillo del Alba','Txakoli Salto','Clara de Verano','Caracol Picón',
+    'Vermú de la Esquina','Callejón Oscuro','Esquinazo Doble','Cortado Central','Rubia de Barril',
+    'Patio Andaluz','Terraza al Sol','Lola Flambé','Mesón Reserva','Cantina Imperial'];
+  const NOMBRES_RECETAS_B = ['Tapa del Abuelo','Bravas Secretas','Tasca Trufada','Barra Libre Real','Chiringuito Ahumado',
+    'Bodega Sumergida','Manolo Especial','Txoko Picante','Taberna Dorada','Caracoles a la Brasa',
+    'Vermutería Fina','Farol del Callejón','Esquina Redonda','Central de Medianoche','Cervecera Antigua',
+    'Patio de Estrellas','Terraza Privada','Casa Lola de Gala','Mesón del Peregrino','Cantina del Alcalde'];
+  const NOMBRES_RECETAS_A_EN = NOMBRES_RECETAS_A, NOMBRES_RECETAS_B_EN = NOMBRES_RECETAS_B; // nombres propios: no se traducen (regla del proyecto)
+  const RECETAS = [];
+  for (let i = 0; i < N_BARES; i++) {
+    RECETAS.push({ id: `r${i}a`, bar: i, nombre: NOMBRES_RECETAS_A[i],
+      cond: i === 0 ? { tipo: 'nivel', bar: 0, fuente: 1, n: 3 } : { tipo: 'abierto', bar: i } });
+    const variante = i % 5;
+    const cond = i === 19 ? { tipo: 'evento' }
+      : variante === 0 ? { tipo: 'nivel', bar: i, fuente: (i % 6) + 1, n: 8 }
+      : variante === 1 ? { tipo: 'pedidos', n: 2 + Math.floor(i / 4) }
+      : variante === 2 ? { tipo: 'racha', n: 3 + (i % 3) * 2 }
+      : variante === 3 ? { tipo: 'estrellas', n: 2 + Math.floor(i / 3) }
+      : { tipo: 'empleados', n: 1 + Math.floor(i / 8) };
+    RECETAS.push({ id: `r${i}b`, bar: i, nombre: NOMBRES_RECETAS_B[i], cond });
+  }
+  const COLECCIONES = [
+    { id: 'barrio', bares: [0, 1, 2, 3, 4, 5, 6] },
+    { id: 'centro', bares: [7, 8, 9, 10, 11, 12, 13] },
+    { id: 'elite',  bares: [14, 15, 16, 17, 18, 19] },
+  ];
+  const recetasDeColeccion = (col) => RECETAS.filter(r => col.bares.includes(r.bar));
+  const coleccionCompleta = (col, descubiertas) => {
+    const d = new Set(descubiertas || []); return recetasDeColeccion(col).every(r => d.has(r.id)); };
+
+  /* Condición verificable contra el state GUARDADO (la usan cliente para avisar y servidor
+     para validar). `regalosEvento` = ids regalados por un efecto regalo_receta activo. */
+  function condicionRecetaCumplida(receta, state, { regalosEvento = [] } = {}) {
+    const c = receta.cond, bares = Array.isArray(state?.bares) ? state.bares : [];
+    switch (c.tipo) {
+      case 'abierto': return !!bares[c.bar]?.ab;
+      case 'nivel': return (Number(bares[c.bar]?.n?.[c.fuente]) || 0) >= c.n;
+      case 'racha': return (Number(state?.racha) || 0) >= c.n;
+      case 'estrellas': return (Number(state?.estrellas) || 0) >= c.n;
+      case 'empleados': return (Array.isArray(state?.plantilla) ? state.plantilla.length : 0) >= c.n;
+      case 'pedidos': return (Number(state?.pedidos?.total) || 0) >= c.n;
+      case 'evento': return regalosEvento.includes(receta.id);
+      default: return false;
+    }
+  }
+  /* Efectos agregados del recetario (server-owned, ya saneado): por bar y global. */
+  function efectosRecetario(recetario) {
+    const d = new Set(Array.isArray(recetario?.descubiertas) ? recetario.descubiertas : []);
+    const porBar = {}; let global = 1;
+    for (const r of RECETAS) if (d.has(r.id)) porBar[r.bar] = (porBar[r.bar] || 1) * RECETA_BONUS_BAR;
+    for (const col of COLECCIONES) if (coleccionCompleta(col, [...d])) global *= COLECCION_BONUS;
+    return { porBar, global };
+  }
+  // Factor máximo (para las cotas): global × el mejor bar. Siempre ≤ RECETARIO_MULT_MAX.
+  const factorRecetarioCota = (recetario) => { const ef = efectosRecetario(recetario);
+    return ef.global * Math.max(1, ...Object.values(ef.porBar)); };
+
   raiz.Economia = {
     G_UP, FUENTES, N_BARES, TRASPASO,
     MAX_CLICS_POR_SEG, MULT_BOOST_MAX, TOPE_OFFLINE_SEG, SESION_MAX_SEG,
@@ -257,6 +321,8 @@
     porClicBar, pasivoBarPorSeg, ingresoPasivoTotalPorSeg,
     techoIngresoPorSeg, acotarTotalGanado, progresoPlausible,
     TALENTOS, EFECTOS_NEUTROS, sanearTalentos, puntosGastados, efectosTalentos,
+    RECETAS, COLECCIONES, RECETARIO_MULT_MAX, RECETA_BONUS_BAR, COLECCION_BONUS,
+    recetasDeColeccion, coleccionCompleta, condicionRecetaCumplida, efectosRecetario, factorRecetarioCota,
     PUNTA_SLOT_SEG, PUNTA_MULT, FACTOR_PUNTA_COTA, slotDe, puntaDelSlot, puntaActivaEn,
     objetivoPedido, recompensaPedido,
   };

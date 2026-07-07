@@ -57,12 +57,12 @@ if (juego) {
       muestras.push({ tierMax, baresAbiertos: Math.min(tierMax, 20), mejorBarRitmo: ritmo / 2,
         estrellas: tierMax, mult: 1 + tierMax * 0.05, ritmo, nivelFuente: tierMax % 9 });
   let objetivosIgual = true; let donde = '';
-  bucle: for (const stats of muestras) for (let id = 1; id <= 16; id++) for (const periodo of [undefined, 'semanal']) {
+  bucle: for (const stats of muestras) for (let id = 1; id <= 17; id++) for (const periodo of [undefined, 'semanal']) {
     const a = juego.objetivoYRecompensa(id, stats, { periodo });
     const b = MB.objetivoYRecompensa(id, stats, { periodo });
     if (!eq(a, b)) { objetivosIgual = false; donde = `id=${id} periodo=${periodo} tierMax=${stats.tierMax} ritmo=${stats.ritmo}: juego=${JSON.stringify(a)} backend=${JSON.stringify(b)}`; break bucle; }
   }
-  ok(objetivosIgual, `DUPLICACIÓN misiones: objetivo y recompensa idénticos en ${muestras.length * 16 * 2} combinaciones${objetivosIgual ? '' : ' → ' + donde}`);
+  ok(objetivosIgual, `DUPLICACIÓN misiones: objetivo y recompensa idénticos en ${muestras.length * 17 * 2} combinaciones${objetivosIgual ? '' : ' → ' + donde}`);
 }
 
 /* ---------- B) economía: fuente única de verdad ---------- */

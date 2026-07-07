@@ -115,6 +115,24 @@ window.IDIOMAS.en = {
     crear: 'Create',
     unirse: 'Join',
   },
+  recetario: {
+    titulo: '📖 Recipe book',
+    intro: 'Cocktails and tapas you discover by playing. Each recipe gives +2% to its themed bar; a full collection, +3% global and 10 💎.',
+    colecciones: { barrio: '🏘️ Neighborhood Recipes', centro: '🏛️ Downtown Recipes', elite: '✨ Elite Recipes' },
+    faltan: (n) => `${n} more to complete it.`,
+    bonus: '+2% to its themed bar',
+    toast: (nom) => `📖 Recipe discovered: ${nom}!`,
+    coleccionHecha: (col) => `🏆 ${col} COMPLETE! +3% global and 10 💎`,
+    pistas: {
+      abierto: (bar) => `Discovered by opening ${bar}.`,
+      nivel: (fuente, n, bar) => `Raise the ${fuente} to level ${n} at ${bar}.`,
+      racha: (n) => `Keep a ${n}-day daily streak.`,
+      estrellas: (n) => `Earn ${n} Renovation stars.`,
+      empleados: (n) => `Have ${n} employee${n > 1 ? 's' : ''} on staff.`,
+      pedidos: (n) => `Complete ${n} special orders (lifetime).`,
+      evento: 'Exclusive event gift. Watch the calendar!',
+    },
+  },
   punta: {
     banner: (nom, t) => `🔥 Rush hour at ${nom}! ×2 · ${t}`,
     pedidoSirve: (n, o) => `Special order: serve ${n}/${o} there`,
@@ -220,6 +238,7 @@ window.IDIOMAS.en = {
       14: () => 'Claim the daily reward 🎁',
     15: (o) => `Hire ${o} employee today 👨‍🍳`,
     16: (o) => `Complete ${o} special orders today 🔥`,
+    17: (o) => `Discover ${o} new recipe today 📖`,
     },
   },
   ranking: {

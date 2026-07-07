@@ -114,6 +114,24 @@ window.IDIOMAS.es = {
     crear: 'Crear',
     unirse: 'Unirse',
   },
+  recetario: {
+    titulo: '📖 Recetario',
+    intro: 'Cócteles y tapas que se descubren jugando. Cada receta da +2% al bar de su temática; la colección completa, +3% global y 10 💎.',
+    colecciones: { barrio: '🏘️ Recetas del Barrio', centro: '🏛️ Recetas del Centro', elite: '✨ Recetas de Élite' },
+    faltan: (n) => `Te ${n === 1 ? 'falta' : 'faltan'} ${n} para completarla.`,
+    bonus: '+2% al bar de su temática',
+    toast: (nom) => `📖 ¡Receta descubierta: ${nom}!`,
+    coleccionHecha: (col) => `🏆 ¡${col} COMPLETA! +3% global y 10 💎`,
+    pistas: {
+      abierto: (bar) => `Se descubre al abrir ${bar}.`,
+      nivel: (fuente, n, bar) => `Sube el ${fuente} a nivel ${n} en ${bar}.`,
+      racha: (n) => `Mantén una racha diaria de ${n} días.`,
+      estrellas: (n) => `Consigue ${n} estrellas de Reforma.`,
+      empleados: (n) => `Ten ${n} empleado${n > 1 ? 's' : ''} en plantilla.`,
+      pedidos: (n) => `Completa ${n} pedidos especiales (histórico).`,
+      evento: 'Regalo exclusivo de un evento. ¡Atento al calendario!',
+    },
+  },
   punta: {
     banner: (nom, t) => `🔥 ¡Hora punta en ${nom}! ×2 · ${t}`,
     pedidoSirve: (n, o) => `Pedido especial: sirve ${n}/${o} ahí`,
@@ -219,6 +237,7 @@ window.IDIOMAS.es = {
       14: () => 'Reclama la recompensa diaria 🎁',
     15: (o) => `Ficha a ${o} empleado hoy 👨‍🍳`,
     16: (o) => `Completa ${o} pedidos especiales hoy 🔥`,
+    17: (o) => `Descubre ${o} receta nueva hoy 📖`,
     },
   },
   ranking: {

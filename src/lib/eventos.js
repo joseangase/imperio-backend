@@ -6,6 +6,8 @@
 // demás eventos — cada entrada inválida se DESCARTA sola, con el motivo en la consola del
 // servidor, y el resto sigue funcionando.
 import { readFileSync } from 'node:fs';
+import './economySim.js';
+const EconomiaEv = globalThis.Economia;
 
 // Tipos de efecto que el cliente sabe interpretar (conjunto acotado, documentado en la
 // arquitectura). Los clientes IGNORAN tipos desconocidos, así que añadir uno nuevo aquí no
@@ -30,6 +32,10 @@ function validarEfecto(e) {
       return enRango(e.porcentaje, 5, 70) ? null : 'descuento_cosmeticos.porcentaje fuera de 5..70';
     case 'regalo_diario':
       return enRango(e.gemas, 1, 50) ? null : 'regalo_diario.gemas fuera de 1..50 (los regalos en € están prohibidos: ranking)';
+    case 'regalo_receta':
+      // RECETARIO: regala la receta indicada mientras el evento está activo (bonus micro →
+      // cosmético-compatible). Los clientes viejos lo ignoran (forward-compat).
+      return EconomiaEv.RECETAS.some(rr => rr.id === e.receta) ? null : `regalo_receta.receta desconocida '${e.receta}'`;
     case 'puntas_largas':
       // HORAS PUNTA: todas las ráfagas duran el máximo (120 s) durante el evento. Sin
       // parámetros; dentro del duty que la cota anti-cheat ya asume → cero impacto. Los

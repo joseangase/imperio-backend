@@ -16,6 +16,7 @@ import { eventosRouter } from './routes/eventos.js';
 import { paseRouter } from './routes/pase.js';
 import { personalRouter } from './routes/personal.js';
 import { pedidosRouter } from './routes/pedidos.js';
+import { recetarioRouter } from './routes/recetario.js';
 
 // createApp recibe la BD (para inyectar una de test) y opciones: { mailer } (transporte de email,
 // por defecto el de consola que NO envía) y { config } (overrides puntuales, p. ej. límites de
@@ -55,6 +56,7 @@ export function createApp(db, opciones = {}) {
   app.use('/api', paseRouter(queries, config));                 // pase de temporada (verificado en servidor)
   app.use('/api', personalRouter(queries, config));             // empleados: bolsa diaria + fichaje verificado
   app.use('/api', pedidosRouter(queries, config));              // pedidos especiales de las horas punta
+  app.use('/api', recetarioRouter(queries, config));            // recetario coleccionable (server-owned)
 
   // 404 + manejador de errores homogéneo (no filtra detalles internos).
   app.use((_req, res) => res.status(404).json({ error: 'no_encontrado' }));
