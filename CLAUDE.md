@@ -319,6 +319,15 @@ en local.
   ARQUITECTURA-PERSONAL.md y HANDOFF-PERSONAL.md. OJO: `feature/talentos` NO existe en este
   repo aunque el encargo la mencionaba — sinergia dejada como gancho `descuento`.
 
+- **TALENTOS (rama `feature/talentos`, 2026-07-07)** — el prestigio como árbol de decisiones:
+  la Solera (×1+0.05/estrella) queda intacta como base (nadie empeora al migrar) y cada
+  estrella es además un punto para 3 ramas lineales × 7 nodos (GRIFO/IMPERIO/BARRIO, datos en
+  `Economia.TALENTOS`). Respec gratis en cada Reforma (gen++ en la fusión), autoridad
+  server-side (sanearTalentos contra estrellas plausibles), cotas anti-cheat conscientes del
+  build, y el capstone b7 conecta el gancho `descuento` de PERSONAL. Contrato de poder del
+  árbol en la suite. Ver ARQUITECTURA-TALENTOS.md y HANDOFF-TALENTOS.md. (Con esto queda
+  RESUELTO el misterio de la misión PERSONAL: los encargos llegaron desordenados.)
+
 ## Próximas tareas (por prioridad)
 1. El dueño: revisar la rama `integracion` (leer `INFORME-INTEGRACION.md`), promoverla a main
    cuando convenza, y hacer el push de todo a GitHub. Después: los hallazgos abiertos de la

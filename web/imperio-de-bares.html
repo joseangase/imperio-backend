@@ -439,6 +439,9 @@ let racha=0, diarioHoy=false, invitadoHecho=false, compartidoHecho=false;
 let ultimaActividad=Date.now();
 let misiones=null; // ver sección MISIONES más abajo
 let plantilla=[], exPlantilla=[]; // empleados (ver sección PERSONAL; la EXISTENCIA la valida el servidor)
+let talentos={gen:0,gastados:[]};  // árbol de prestigio (fórmulas canónicas en economia.js)
+let efT=Economia.EFECTOS_NEUTROS;  // efectos agregados de los talentos (caché)
+function recalcularTalentos(){ talentos=Economia.sanearTalentos(talentos,estrellas); efT=Economia.efectosTalentos(talentos); }
 let tutorialHecho=false, tutorialPaso=0; // ver sección TUTORIAL más abajo
 // jugador (spawn) se define en la sección CIUDAD PROCEDURAL, junto al bar 0.
 
@@ -483,17 +486,17 @@ const $=id=>document.getElementById(id);
 let multsPersonal={};
 function recalcularMultsPersonal(){ multsPersonal=Personal.multiplicadoresDe(plantilla); }
 const factorPersonal=(b,idx)=>{ const i=b.base-1; return (multsPersonal[i]&&multsPersonal[i][idx])||1; };
-function porClic(b){ return (b.base + b.ups[0].cant*b.ups[0].n)*factorPersonal(b,0); }
+function porClic(b){ return (b.base + b.ups[0].cant*b.ups[0].n)*factorPersonal(b,0)*efT.clicMult; }
 function pasivoBar(b){ if(!b.abierto)return 0; let s=0;
   b.ups.forEach((u,idx)=>{ if(u.tipo==='pasivo') s+=u.cant*u.n*factorPersonal(b,idx);
-    else if(u.tipo==='auto') s+=u.n*u.cant*porClic(b)*factorPersonal(b,idx); });
-  return s; }
+    else if(u.tipo==='auto') s+=u.n*u.cant*porClic(b)*factorPersonal(b,idx)*efT.autoMult; });
+  return s*efT.pasivoMult; }
 function ingresosPorSeg(){ let s=0; for(const id in bares) s+=pasivoBar(bares[id]); return s; }
-const costeActual=u=> Math.floor(u.coste*Math.pow(u.mult,u.n));
+const costeActual=u=> Math.floor(u.coste*Math.pow(u.mult,u.n)*efT.descMejoras); // BARRIO abarata mejoras
 let acumSeg=0, acumGema=0;
 function tickEconomia(dt){ acumSeg+=dt;
   if(acumSeg>=1000){ const inc=ingresosPorSeg()*multTotal(); dinero+=inc; totalGanado+=inc; totalRun+=inc; acumSeg-=1000;
-    acumGema++; if(acumGema>=600){ gemas+=1; registrarProgresoGemas(1); acumGema=0; } } }
+    acumGema++; if(acumGema>=Math.round(600*efT.gemasIntervaloMult)){ gemas+=1; registrarProgresoGemas(1); acumGema=0; } } }
 
 /* ---------- DIBUJO (mundo) ---------- */
 const cv=$('lienzo'), ctx=cv.getContext('2d'); ctx.imageSmoothingEnabled=false;
@@ -612,8 +615,9 @@ function refrescarPanel(){ const b=bares[barActual];
     $('servir').style.display='none'; acc.style.display='none';
     const fila=document.createElement('div'); fila.className='fila';
     fila.innerHTML=`<span class="ic">🔑</span><span class="txt">${L.bar.traspasoLocal}</span>`;
-    const btn=document.createElement('button'); btn.textContent=fmt(b.traspaso)+' €'; btn.disabled=dinero<b.traspaso;
-    btn.onclick=()=>{ if(dinero>=b.traspaso){ dinero-=b.traspaso; b.abierto=true; gemas+=3; construirCacheCiudad(); refrescarPanel(); } };
+    const tPrecio=Math.round(b.traspaso*efT.descTraspasos); // BARRIO abarata traspasos
+    const btn=document.createElement('button'); btn.textContent=fmt(tPrecio)+' €'; btn.disabled=dinero<tPrecio;
+    btn.onclick=()=>{ if(dinero>=tPrecio){ dinero-=tPrecio; b.abierto=true; gemas+=3; construirCacheCiudad(); refrescarPanel(); } };
     fila.appendChild(btn); cont.appendChild(fila); return; }
   $('servir').style.display='block'; acc.style.display='flex'; $('porClic').textContent=fmt(porClic(b)*multTotal());
   $('barInfo').textContent=L.bar.infoAbierto;
@@ -681,7 +685,7 @@ function compartirRedes(){ if(compartidoHecho)return; compartidoHecho=true; gema
   if(navigator.share) navigator.share({title:L.meta.titulo,text:L.compartir.general}).catch(()=>{}); abrirTienda(); }
 function boostAnuncio(){ if(Date.now()<boostHasta)return; const b=event.target; b.textContent=L.tienda.viendo; b.disabled=true;
   Monetizacion.mostrarAnuncioRecompensado('boost').then(r=>{
-    if(r.ok) boostHasta=Date.now()+CFG.balance.boostMinutos*60*1000; abrirTienda(); }); }
+    if(r.ok) boostHasta=Date.now()+CFG.balance.boostMinutos*60*1000+efT.boostExtraMs; abrirTienda(); }); } // g5 alarga el boost
 function comprarSkin(i){ const s=SKINS[i], precio=precioCosmetico(s.coste);
   if(gemas>=precio){ gemas-=precio; skinsPropias.add(i); skinActual=i; registrarProgresoCosmetico(); abrirTienda(); } }
 function equiparSkin(i){ skinActual=i; abrirTienda(); }
@@ -712,9 +716,45 @@ function abrirReforma(){ modalActivo=abrirReforma; const gan=estrellasSiReforma(
     `<div class="info">${L.reforma.intro}</div>
      <div class="fila"><span class="ic">⭐</span><span class="txt">${L.reforma.estrellasAhora}</span><b>${estrellas} (×${multPasivo().toFixed(2)})</b></div>
      <div class="fila"><span class="ic">✨</span><span class="txt">${L.reforma.siReformas}</span><b>+${gan} ⭐</b></div>
-     <button class="mini btnEst" style="margin-top:var(--sp-2)" onclick="hacerReforma()" ${gan<1?'disabled':''}>${gan<1?L.reforma.aunNoCompensa:L.reforma.reformar(gan)}</button>`); }
+     <button class="mini btnEst" style="margin-top:var(--sp-2)" onclick="hacerReforma()" ${gan<1?'disabled':''}>${gan<1?L.reforma.aunNoCompensa:L.reforma.reformar(gan)}</button>`
+    + arbolTalentosHtml()); }
+
+/* ---------- ÁRBOL DE TALENTOS (dentro de La Reforma) ----------
+   Cada estrella es un punto; la Solera (×1+0.05/estrella) es la base intrínseca y no se
+   gasta. Ramas lineales; respec gratis al reformar. Fórmulas canónicas en economia.js. */
+function arbolTalentosHtml(){
+  const libres=estrellas-Economia.puntosGastados(talentos);
+  const comprados=new Set(talentos.gastados);
+  let h=`<div class="seccion">${L.talentos.titulo}</div>
+    <div class="info">${L.talentos.intro} <b>${L.talentos.puntos(libres,estrellas)}</b></div>`;
+  for(const [rama,nodos] of Object.entries(Economia.TALENTOS)){
+    h+=`<div class="seccion">${L.talentos.ramas[rama]}</div>`;
+    let previoComprado=true;
+    for(const n of nodos){
+      const [nom,desc]=L.talentos.nodos[n.id];
+      const tiene=comprados.has(n.id);
+      const puede=!tiene&&previoComprado&&libres>=n.coste;
+      const boton=tiene?`<button disabled>✔</button>`
+        : puede?`<button class="btnEst" onclick="comprarTalento('${n.id}')">${n.coste} ⭐</button>`
+        : `<button disabled>🔒 ${n.coste} ⭐</button>`;
+      h+=`<div class="fila"><span class="txt"><b>${nom}</b><br><span style="color:var(--texto-atenuado)">${desc}</span></span>${boton}</div>`;
+      previoComprado=tiene;
+    }
+  }
+  return h;
+}
+function comprarTalento(id){
+  const nodo=Object.values(Economia.TALENTOS).flat().find(n=>n.id===id); if(!nodo)return;
+  const [nom]=L.talentos.nodos[id];
+  if(!confirm(L.talentos.confirmar(nom,nodo.coste)))return;
+  const intento={gen:talentos.gen, gastados:[...talentos.gastados,id]};
+  const saneado=Economia.sanearTalentos(intento, estrellas);
+  if(!saneado.gastados.includes(id))return;   // sin puntos o sin el nodo anterior: no cuela ni aquí
+  talentos=saneado; recalcularTalentos(); guardarNube(); abrirReforma();
+}
 function hacerReforma(){ const gan=estrellasSiReforma(); if(gan<1)return;
   estrellas+=gan; totalRun=0; dinero=0;
+  talentos={gen:(talentos.gen||0)+1, gastados:[]}; recalcularTalentos(); // RESPEC gratis en cada Reforma
   DEF_BARES.forEach((b,i)=>{ b.abierto=i===0; b.ups=upsDe(i); });
   construirCacheCiudad();
   if(escena==='bar') salirBar(); cerrarModal(); }
@@ -981,7 +1021,7 @@ document.addEventListener('visibilitychange', ()=>{
       {titulo:'Imperio de Bares', cuerpo:''}, CFG.balance.topeOfflineHoras*3600*1000);
   }
   else{ Notificaciones.cancelarBoteLleno(); const seg=(Date.now()-ultimaActividad)/1000;
-    if(seg>10){ const g=Math.floor(ingresosPorSeg()*Math.min(seg,CFG.balance.topeOfflineHoras*3600)*multPasivo());
+    if(seg>10){ const g=Math.floor(ingresosPorSeg()*Math.min(seg,CFG.balance.topeOfflineHoras*3600+efT.topeOfflineExtraSeg)*multPasivo()); // IMPERIO alarga el tope
       if(g>0){ dinero+=g; totalGanado+=g; totalRun+=g; modalActivo=null; abrirModal(L.bienvenida.titulo,
         `<div class="info">${L.bienvenida.info}</div>
          <div class="fila"><span class="ic">💰</span><span class="txt">${L.bienvenida.hasGanado}</span><b>${fmt(g)} €</b></div>`); } }
@@ -1183,6 +1223,7 @@ function serializarEstado(){ return { v:4, ts:Date.now(), dinero, gemas, estrell
   // de 45s debe persistir el último mapa bueno (el original), nunca la copia a medias.
   mapa: (modoEditor&&mapaOriginalEditor)?mapaOriginalEditor:mapaActual,
   plantilla, exPlantilla, // empleados: el servidor sanea (existencia suya, asignación nuestra)
+  talentos,               // árbol de prestigio: el servidor sanea contra las estrellas plausibles
   bares: DEF_BARES.map(b=>({ ab:b.abierto, tema:b.tema, nom:b.nombre, n:b.ups.map(u=>u.n) })) }; }
 function aplicarEstado(s){ if(!s||s.v!==4) return false;
   dinero=s.dinero||0; gemas=s.gemas||0; estrellas=s.estrellas||0; boostHasta=s.boostHasta||0;
@@ -1194,6 +1235,8 @@ function aplicarEstado(s){ if(!s||s.v!==4) return false;
   Personal.migrarPlantilla(s);   // partidas de antes de los empleados: camareros→plantilla (canónico)
   plantilla=Array.isArray(s.plantilla)?s.plantilla:[]; exPlantilla=Array.isArray(s.exPlantilla)?s.exPlantilla:[];
   recalcularMultsPersonal();
+  talentos=(s.talentos&&typeof s.talentos==='object')?s.talentos:{gen:0,gastados:[]}; // migración: partidas viejas → árbol vacío
+  recalcularTalentos();
   (s.bares||[]).forEach((bs,i)=>{ const b=DEF_BARES[i]; if(!b)return; b.abierto=!!bs.ab; b.tema=bs.tema||0;
     if(bs.nom) b.nombre=bs.nom; (bs.n||[]).forEach((n,ui)=>{ if(b.ups[ui]) b.ups[ui].n=n; }); });
   // MIGRACIÓN SIN PÉRDIDA: partidas de antes de los mapas personalizados no traen s.mapa (o

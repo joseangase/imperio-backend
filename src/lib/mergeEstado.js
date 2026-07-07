@@ -129,6 +129,19 @@ function fusionarPlantilla(a, b, exA, exB) {
   return { plantilla: [...porId.values()], exPlantilla: [...lapidas] };
 }
 
+
+// Talentos (ARQUITECTURA-TALENTOS.md §4): `gen` sube en cada Reforma/respec — gana el gen MÁS
+// ALTO entero (un respec no se "des-hace" al reconectar un dispositivo atrasado); a gen igual,
+// UNIÓN de nodos (comprar en dos dispositivos suma, nunca duplica: es un Set). La validez
+// (coste ≤ estrellas, orden lineal) la impone /save con sanearTalentos DESPUÉS de fusionar.
+function fusionarTalentos(a, b) {
+  if (a === undefined && b === undefined) return {};
+  const genA = numFinito0(a?.gen), genB = numFinito0(b?.gen);
+  if (genA !== genB) { const g = genA > genB ? a : b;
+    return { talentos: { gen: Math.max(genA, genB), gastados: [...new Set(g?.gastados || [])] } }; }
+  return { talentos: { gen: genA, gastados: unionArr(a?.gastados, b?.gastados) } };
+}
+
 // Fusiona el `state` guardado (`anterior`, puede no existir) con el que llega ahora (`entrante`).
 // Puro: no muta ninguno de los dos, devuelve un objeto nuevo.
 export function fusionarEstados(anterior, entrante) {
@@ -163,6 +176,7 @@ export function fusionarEstados(anterior, entrante) {
     // Pase de temporada (ARQUITECTURA-EVENTOS.md §2): progreso que nunca retrocede.
     pase: fusionarPase(anterior.pase, entrante.pase, elegirPreferencia),
     ...fusionarPlantilla(anterior.plantilla, entrante.plantilla, anterior.exPlantilla, entrante.exPlantilla),
+    ...fusionarTalentos(anterior.talentos, entrante.talentos),
   };
 }
 
