@@ -18,6 +18,7 @@ const BLOQUES = [
   ['ciudad.mjs',       'modelo de ciudad: transitabilidad BFS, mapas por defecto y casos límite'],
   ['eventos.mjs',      'live-ops: lenguaje de eventos, caducidad, pase de temporada verificado'],
   ['clanes.mjs',       'clanes: aportes concurrentes, ligas con temporada, anti-abuso, muro'],
+  ['sistema.mjs',      'recorrido END-TO-END de todo junto: registro→2 dispositivos→misión→evento→pase→clan→ranking→editar ciudad→reabrir'],
   ['seguridad.mjs',    'secretos hardcodeados + npm audit (producción)'],
 ];
 
@@ -34,4 +35,4 @@ if (rotos.length) {
   console.error(`💥 SUITE EN ROJO — bloques con fallos: ${rotos.join(', ')}`);
   process.exit(1);
 }
-console.log('🏆 SUITE DE CALIDAD COMPLETA EN VERDE (9 bloques)');
+console.log('🏆 SUITE DE CALIDAD COMPLETA EN VERDE (10 bloques)');
