@@ -11,7 +11,12 @@ y clanes. Pensado para correr en el PC del dueño y poder migrar a un servidor e
 ## Comandos
 - `npm install` — instalar dependencias.
 - `npm start` — arrancar en http://localhost:3000 (usa el flag `--experimental-sqlite`, ya está en el script).
-- `npm run smoke` — prueba end-to-end de TODA la API. **Ejecútala siempre antes de dar algo por bueno.**
+- `npm run smoke` — la SUITE DE CALIDAD completa (9 bloques, `test/suite.mjs`): API end-to-end,
+  guardia de lógica duplicada juego↔backend, balance económico con rangos-contrato, migraciones
+  sin pérdida (+ alarma de campo olvidado en la fusión), concurrencia/anti-replay, ciudad (BFS),
+  live-ops, clanes y seguridad básica (secretos + npm audit). **Ejecútala siempre antes de dar
+  algo por bueno**; tabla de qué atrapa cada bloque en el README. Un bloque suelto:
+  `node --experimental-sqlite test/<bloque>.mjs`.
 
 ## Integración continua
 `.github/workflows/ci.yml` — en cada push (cualquier rama) y cada pull request: `npm ci` + `npm run
@@ -290,10 +295,21 @@ en local.
   **APAGADO tras `flags.muroClanActivo=false`** — activarlo y la política de moderación son
   DECISIÓN DEL DUEÑO. UI en el modal de Ranking (sección "🍻 Mi clan").
 
+- **SUITE DE CALIDAD (rama `feature/qa-suite`, 2026-07-07)** — `npm run smoke` ahora ejecuta
+  9 bloques (ver Comandos y README; detalles y bugs encontrados en `HANDOFF-QA.md`). Incluye
+  la GUARDIA DE LÓGICA DUPLICADA (compara las misiones del HTML contra el backend ejecutando
+  la sección duplicada con node:vm — si divergen, CI en rojo), el arnés de balance con
+  rangos-contrato (si cambias balance a propósito, recalibra los rangos en el mismo commit),
+  la alarma de campo olvidado en la fusión de guardado, y concurrencia/anti-replay. **Bug real
+  corregido en esta rama**: `/missions/claim` permitía replay de recompensas (inflando el
+  ranking) y colar un pase falsificado; ahora reclama sobre la fusión con el guardado del
+  servidor, con el pase despojado (commit 6c1f160).
+
 ## Próximas tareas (por prioridad)
 1. El dueño: push a GitHub y revisar/fusionar la cadena de ramas EN ORDEN:
    `feature/publicacion` → `feature/ciudad-editable` → `feature/backend-autoritativo` →
-   `feature/eventos-temporadas` → `feature/clanes` (cada una construye sobre la anterior).
+   `feature/eventos-temporadas` → `feature/clanes` → `feature/qa-suite` (cada una construye
+   sobre la anterior).
 2. El dueño: revisar discrepancias de la autoridad económica (`npm run metricas`) y decidir el
    paso de `shadow` a `enforce` (HANDOFF-BACKEND.md).
 3. Retomar el tutorial de onboarding cuando la estética del juego esté decidida.

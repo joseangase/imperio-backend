@@ -13,8 +13,25 @@ Pensado para correr **en tu PC** y migrar a un **servidor externo** sin tocar el
 cp .env.example .env      # ajusta si quieres
 npm install
 npm start                 # http://localhost:3000
-npm run smoke             # prueba end-to-end de toda la API
+npm run smoke             # SUITE DE CALIDAD completa (ver tabla de abajo)
 ```
+
+## Suite de calidad (`npm run smoke`)
+El gate de siempre, ampliado: `test/suite.mjs` ejecuta 9 bloques y se pone en ROJO si
+cualquiera falla (también en CI, en cada push/PR). Cada bloque corre suelto con
+`node --experimental-sqlite test/<bloque>.mjs`.
+
+| Bloque | Qué atrapa |
+|---|---|
+| `smoke.mjs` | Regresiones de la API: cuentas, guardado+autoridad económica, ranking, misiones, RGPD |
+| `duplicacion.mjs` | **El talón de Aquiles**: si las misiones del juego (HTML) y del backend divergen, o el juego deja de usar la economía canónica, o los defectos de config cliente/servidor se desalinean |
+| `balance.mjs` | Cambios de fórmulas que desmadran la progresión (hitos fuera de rangos-contrato; si cambias balance a propósito, recalibra los rangos en el mismo commit) |
+| `migracion.mjs` | Pérdida de progreso al cargar partidas de épocas anteriores o BDs con esquema viejo; y la ALARMA de campo nuevo serializado sin contemplar en la fusión |
+| `concurrencia.mjs` | Guardados/reclamos simultáneos y replays que dupliquen recompensas o pisen progreso |
+| `ciudad.mjs` | Mapas (por defecto y límite) con bares inalcanzables — misma validación BFS del editor |
+| `eventos.mjs` | Live-ops: lenguaje de eventos, caducidad, pase verificado en servidor |
+| `clanes.mjs` | Aportes concurrentes, topes anti-abuso, ligas con temporada, muro tras flag |
+| `seguridad.mjs` | Secretos hardcodeados y `npm audit` de producción (falla con high/critical). Si se pone rojo: `npm audit fix` primero; sin arreglo disponible, evalúa si la ruta afectada es explotable y decide — no lo ignores |
 La base de datos es un único archivo en `./data/imperio.db`. Migrar = copiar esa carpeta.
 
 ## Con Docker (idéntico en PC y servidor)

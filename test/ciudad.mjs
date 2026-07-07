@@ -43,5 +43,49 @@ movido.bares[3] = { x: 23, y: 12, puerta: 2 };
 const valMov = CM.validarMapa(movido), trMov = CM.transitabilidad(movido);
 ok(valMov.ok && trMov.ok, `mover el bar 3 a la plaza libre mantiene el mapa válido y transitable${(valMov.ok && trMov.ok) ? '' : ' → ' + valMov.errores.join(';') + ' aislados:' + trMov.inaccesibles.join(',')}`);
 
+// --- casos límite (QA): mapas extremos que un editor humano puede llegar a crear ---
+{
+  // 1) mapa "pelado": sin NINGÚN decorado (ni árboles de borde) → sigue siendo válido y transitable
+  const pelado = JSON.parse(JSON.stringify(mapa));
+  pelado.deco = [];
+  ok(CM.validarMapa(pelado).ok && CM.transitabilidad(pelado).ok,
+    'caso límite: un mapa sin ningún decorado sigue siendo válido y transitable');
+
+  // 2) mapa "bosque": un árbol en CADA casilla de césped (máxima densidad de props legal:
+  //    aceras y calles quedan libres) → las 20 puertas siguen alcanzables por las aceras
+  const bosque = JSON.parse(JSON.stringify(mapa));
+  const col = CM.calcularColision(bosque);
+  for (let y = 1; y < CM.ALTO - 1; y++) for (let x = 1; x < CM.ANCHO - 1; x++)
+    if (bosque.terreno[y][x] === '.' && !col.bloqueado(x, y)) bosque.deco.push({ t: 'arbol', x, y });
+  const valBosque = CM.validarMapa(bosque), trBosque = CM.transitabilidad(bosque);
+  ok(valBosque.ok && trBosque.ok,
+    `caso límite: densidad máxima de árboles en el césped no aísla ningún bar (${bosque.deco.length} props)`);
+
+  // 3) bar pegado al borde jugable inferior (huella hasta la antepenúltima fila, puerta en la
+  //    penúltima, con el anillo de árboles del borde justo debajo): intercambiamos las
+  //    colocaciones de los bares 15 y 19 para no solapar nada — debe seguir todo conectado
+  //    porque el césped y las aceras de alrededor son transitables.
+  const borde = JSON.parse(JSON.stringify(mapa));
+  const sitioViejo19 = borde.bares[19];
+  borde.bares[15] = { ...sitioViejo19 };                       // el 15 ocupa la parcela del 19
+  borde.bares[19] = { x: 1, y: CM.ALTO - 6, puerta: 2 };       // huella y=42..45, puerta en y=46
+  const valBorde = CM.validarMapa(borde), trBorde = CM.transitabilidad(borde);
+  ok(valBorde.ok && trBorde.ok,
+    `caso límite: un bar pegado al borde jugable sigue siendo alcanzable${valBorde.ok ? '' : ' → ' + valBorde.errores.join(';')}${trBorde.ok ? '' : ' → aislados: ' + trBorde.inaccesibles.join(',')}`);
+
+  // 4) el MISMO bar con sus dos únicos accesos sellados con árboles → el BFS lo señala a ÉL
+  const sellado = JSON.parse(JSON.stringify(borde));
+  const puerta = { x: sellado.bares[19].x + sellado.bares[19].puerta, y: sellado.bares[19].y + CM.TAM_BAR.h };
+  const colSell = CM.calcularColision(sellado);
+  for (const [dx, dy] of [[-1, 0], [1, 0], [0, 1], [0, -1]]) {
+    const px = puerta.x + dx, py = puerta.y + dy;
+    if (px > 0 && py > 0 && px < CM.ANCHO - 1 && py < CM.ALTO - 1 && !colSell.bloqueado(px, py))
+      sellado.deco.push({ t: 'arbol', x: px, y: py });
+  }
+  const trSell = CM.transitabilidad(sellado);
+  ok(!trSell.ok && trSell.inaccesibles.includes(19) && trSell.inaccesibles.length === 1,
+    'caso límite: sellar sus accesos con árboles se detecta y señala exactamente al bar 19');
+}
+
 if (fallos) { console.error(`\n💥 ${fallos} prueba(s) de ciudad fallida(s)`); process.exit(1); }
 console.log('\n🏙️ MODELO DE CIUDAD OK');

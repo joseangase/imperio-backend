@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 jobs:
-  smoke:
-    name: npm run smoke
+  suite:
+    name: Suite de calidad (9 bloques)
     runs-on: ubuntu-latest
     steps:
       - name: Descargar el código
@@ -27,5 +27,8 @@ jobs:
       - name: Instalar dependencias
         run: npm ci
 
-      - name: Pruebas end-to-end (npm run smoke)
+      # test/suite.mjs: humo E2E, guardia de duplicación juego↔backend, balance económico,
+      # migraciones sin pérdida, concurrencia/anti-replay, ciudad (BFS), live-ops, clanes,
+      # y seguridad básica (secretos + npm audit). En rojo si CUALQUIER bloque falla.
+      - name: Suite de calidad (npm run smoke)
         run: npm run smoke
