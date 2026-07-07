@@ -311,6 +311,14 @@ en local.
   completo (integración + seguridad, hallazgos priorizados): `INFORME-INTEGRACION.md`. Tag de
   respaldo `pre-integracion` sobre main; main sin tocar.
 
+- **PERSONAL (rama `feature/personal`, 2026-07-07)** — empleados con nombre, cara pixel y
+  rasgos: bolsa diaria determinista, fichaje con € del juego verificado en servidor (existencia
+  server-owned re-derivable del id; asignaciones del cliente), rasgos como datos sobre las
+  fuentes con la MISMA matriz en juego y cotas, migración camareros→empleados sin pérdida,
+  misión 15 en ambos catálogos y efecto de evento candidato_legendario. Ver
+  ARQUITECTURA-PERSONAL.md y HANDOFF-PERSONAL.md. OJO: `feature/talentos` NO existe en este
+  repo aunque el encargo la mencionaba — sinergia dejada como gancho `descuento`.
+
 ## Próximas tareas (por prioridad)
 1. El dueño: revisar la rama `integracion` (leer `INFORME-INTEGRACION.md`), promoverla a main
    cuando convenza, y hacer el push de todo a GitHub. Después: los hallazgos abiertos de la
