@@ -157,9 +157,25 @@ en local.
   mínimo de contraste que fija el propio documento (§3.5). El rediseño estético de "chrome" (los 3
   bloques) queda así completo y verificado en navegador; cualquier cambio visual futuro debe seguir
   cumpliendo `ESTETICA.md`.
-- **Rediseño de la VISTA DE CIUDAD** (en curso, aprobado 2026-07-06): plan de 3 partes (A estructura
-  de manzanas → B calidad visual/vida/ciclo día-noche → C rendimiento), cada una mostrada y
-  confirmada antes de seguir con la siguiente.
+- **CIUDAD EDITABLE (rama `feature/ciudad-editable`, 2026-07-06)** — supera y absorbe el
+  rediseño de 3 partes de abajo. Diseño completo en `ARQUITECTURA-CIUDAD.md`; cómo probar y
+  pendientes del dueño en `HANDOFF-CIUDAD.md`. En corto:
+  - `web/ciudad-modelo.js` (lógica pura, también corre bajo Node para `test/ciudad.mjs`, que va
+    dentro de `npm run smoke`): el mapa vive en `state.mapa` (terreno strings + colocaciones);
+    los bares del mapa son SOLO `{x,y,puerta}` — la identidad/economía sigue en `DEF_BARES` y
+    NADA del mapa/editor la toca. Migración sin pérdida: partida sin `state.mapa` → mapa por
+    defecto, resto intacto (`state.v` sigue en 4). En `mergeEstado.js` el mapa es PREFERENCIA
+    por `ts` (gana entero el más reciente, jamás se mezclan dos mapas).
+  - `web/efectos.js` (pulso/resplandor/humo/dibujarPersona — los reutilizarán los interiores) y
+    `web/ciudad-arte.js` (proveedor de arte INTERCAMBIABLE: contrato en ARQUITECTURA §4;
+    edificios con volumen, escaparate, ventanas 2 tonos+reflejo, 4 casas, carriles, cebras,
+    bordillos; para pasar a un tileset se sustituye SOLO este archivo, con el código de fallback).
+  - EDITOR en el juego (botón 🏗️): terreno/props/casas, mover bares y puertas, undo/redo,
+    fantasma de colocación; al guardar, BFS del modelo — si un bar queda aislado NO deja
+    guardar y nombra cuáles. El autoguardado nunca persiste la copia en edición sin validar.
+  - Compartir mapas en público: SOLO diseño (ARQUITECTURA §7, con moderación) — decisión del dueño.
+- **Rediseño de la VISTA DE CIUDAD** (histórico, absorbido por lo de arriba): plan de 3 partes
+  (A estructura de manzanas → B calidad visual/vida/ciclo día-noche → C rendimiento).
   - **Parte A ya hecha**: el mapa ya no sale de un bucle fijo `COLS×ROWS`, sale de UNA matriz de
     parcelas (`PARCELAS_ESPECIALES`, por índice raster) recorrida por `construirCiudad()` — pensado
     para un futuro editor: mover un bar o cambiar qué hay en una parcela es solo tocar esos datos y

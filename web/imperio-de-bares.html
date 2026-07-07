@@ -25,6 +25,12 @@
      reales de mañana se enchufan dentro de esos archivos sin tocar el juego. -->
 <script src="monetizacion.js"></script>
 <script src="notificaciones.js"></script>
+<!-- Motor de ciudad (ver ARQUITECTURA-CIUDAD.md): modelo (lógica pura, compartida con los tests
+     de Node), efectos reutilizables, y proveedor de arte INTERCAMBIABLE (para pasar a un tileset
+     mañana solo se sustituye ciudad-arte.js por otro con el mismo contrato). -->
+<script src="ciudad-modelo.js"></script>
+<script src="efectos.js"></script>
+<script src="ciudad-arte.js"></script>
 <style>
   :root{
     /* Interfaz (paleta existente, sin cambios) */
@@ -82,6 +88,18 @@
     background:linear-gradient(#2c231b,#1c1610); border:var(--b-panel) solid var(--borde); border-radius:var(--r-panel);
     touch-action:none; cursor:pointer; box-shadow:0 3px 0 var(--sh-oscuro); }
   #dpad button:active{ background:var(--madera); transform:translateY(2px); box-shadow:0 1px 0 var(--sh-oscuro); }
+  /* --- Editor de ciudad (chrome según ESTETICA.md: tokens, sombra dura, radios 8/6) --- */
+  #editorBar{ width:min(480px,92vw); margin:var(--sp-2) auto 0; background:var(--tinta);
+    border:var(--b-panel) solid var(--oro); border-radius:var(--r-panel); padding:var(--sp-2);
+    box-shadow:0 3px 0 var(--sh-oscuro); }
+  #editorHerr{ display:flex; flex-wrap:wrap; gap:var(--sp-1); justify-content:center; }
+  #editorHerr button{ font-family:inherit; font-size:var(--t-boton); min-width:44px; min-height:44px;
+    background:#2a211a; color:var(--crema); border:var(--b-control) solid var(--borde);
+    border-radius:var(--r-control); cursor:pointer; }
+  #editorHerr button.activa{ border-color:var(--oro); background:var(--madera); box-shadow:0 2px 0 var(--sh-madera); }
+  #editorHerr button:active{ transform:translateY(2px); }
+  #editorMsg{ font-size:var(--t-texto); color:var(--texto-atenuado); line-height:1.7; text-align:center;
+    margin-top:var(--sp-1); min-height:14px; }
   .vacio{ visibility:hidden; }
 
   /* Móvil/ventana en horizontal y baja (p.ej. teléfono apaisado, 667×375): apilar HUD+canvas+mando
@@ -180,10 +198,18 @@
       <button class="hbtn" id="btnRanking">🏆</button><button class="hbtn" id="btnReforma">⭐</button>
       <button class="hbtn" id="btnDiario">🎁</button><button class="hbtn" id="btnTienda">🛍️</button>
       <button class="hbtn" id="btnMisiones">📋</button>
+      <button class="hbtn" id="btnEditor">🏗️</button>
     </span>
   </div>
 
   <canvas id="lienzo" width="480" height="320"></canvas>
+
+  <!-- Barra del EDITOR de ciudad (visible solo en modo editar; ver sección EDITOR del script).
+       Solo toca terreno y colocaciones: jamás la economía/identidad de un bar. -->
+  <div id="editorBar" style="display:none">
+    <div id="editorHerr"></div>
+    <div id="editorMsg"></div>
+  </div>
 
   <div id="controles"><div id="dpad">
     <button class="vacio"></button><button data-dir="up">▲</button><button class="vacio"></button>
@@ -235,6 +261,7 @@ const TILE=32, VW=15, VH=10, PASO_MS=140, G_UP=5.5;
    gris frío a tierra cálida (antes '#6d6d6d'/'#4a4a4a'/'#3a3a3a'); casa/tejado rotan por
    índice de bar para que la manzana no se vea uniforme. */
 const COL={ cesped:'#3f6b3a',cesped2:'#396235',asfalto:'#6f6a60',asfalto2:'#78736a',acera:'#9a948a',
+  plaza:'#a49a86',plaza2:'#9c9280', // suelo de plaza/parque: tierra clara cálida, distinta de la acera
   arbol:'#2e7d32',arbolT:'#1f5a23',tronco:'#5a3a22',farola:'#2b2b2b',luz:'#ffe08a',
   casa:['#c9a97a','#b08a5e','#d9b98a'], tejado:['#8b3a2f','#7a4a2b'] };
 
@@ -306,95 +333,85 @@ function actualizarTextosEstaticos(){
   actualizarModoUI(); // regIntro / placeholder de contraseña / btnEntrar / btnToggleModo según modoLogin
 }
 
-/* ---------- CIUDAD PROCEDURAL: manzanas por parcelas ----------
-   Todo el mapa sale de UNA matriz de parcelas (PARCELAS_ESPECIALES) recorrida en orden raster
-   (arriba-izq → abajo-der) por construirCiudad(). Un futuro editor solo tendría que cambiar qué
-   hay en cada índice (o qué bar cae en qué hueco) y volver a llamar a construirCiudad(): nada de
-   posiciones sueltas por el código. Los 20 bares llenan las parcelas libres en ese mismo orden;
-   como ya están ordenados de barato (0) a élite (19) por su propio coste (TRASPASO), el barrio
-   barato queda junto al spawn (arriba-izq) y el de élite en la esquina opuesta (abajo-der), sin
-   tener que codificar "distritos" aparte. */
-const N_BARES=20;
+/* ---------- CIUDAD DATA-DRIVEN (modelo en ciudad-modelo.js, ver ARQUITECTURA-CIUDAD.md) ----------
+   `mapaActual` (formato de state.mapa) es la ÚNICA fuente de verdad de la colocación: terreno +
+   posiciones de bares/deco. aplicarMapa() deriva de él las estructuras de runtime (rejilla de
+   tiles para render/colisión, listas de props, posiciones de DEF_BARES). La IDENTIDAD de cada
+   bar (nombre, temática, economía, abierto) vive en DEF_BARES y NUNCA la toca el mapa/editor:
+   el índice i es el vínculo entre identidad y colocación. */
+const N_BARES=CiudadModelo.N_BARES;
+const ANCHO=CiudadModelo.ANCHO, ALTO=CiudadModelo.ALTO;
+const BW=CiudadModelo.TAM_BAR.w, BH=CiudadModelo.TAM_BAR.h;
 const TRASPASO=[]; for(let i=0;i<N_BARES;i++) TRASPASO.push(i===0?0:Math.round(2000*Math.pow(2.6,i-1)));
 function upsDe(i){ const t=i+1; return FUENTES.map(f=>({k:f.k,ic:f.ic,nom:f.nom,tipo:f.tipo,
   cant:f.cant(t), coste:Math.round(f.c0*Math.pow(G_UP,i)), mult:f.mult, n:0})); }
 
-const COLS_MANZANAS=6, FILAS_MANZANAS=5, N_PARCELAS=COLS_MANZANAS*FILAS_MANZANAS;
-const PARCELA_W=7, PARCELA_H=6, CALLE_W=3, MX=2, MY=2, BW=5, BH=4;
-const ANCHO=MX+COLS_MANZANAS*(PARCELA_W+CALLE_W)+1, ALTO=MY+FILAS_MANZANAS*(PARCELA_H+CALLE_W)+1;
-// Índice raster (r*COLS_MANZANAS+c) → parcelas que NO son bar: casa decorativa o plaza/parque.
-// Repartidas por el medio (no al final) para no romper el degradado barato→élite de los bares.
-const PARCELAS_ESPECIALES={ 2:'casa',5:'casa',8:'plaza',11:'casa',14:'casa',
-  16:'casa',19:'casa',21:'plaza',23:'casa',25:'casa' };
+// Identidad de bares (economía): se crea UNA sola vez. La posición (x,y,doorX,entrada) la
+// rellena aplicarMapa() a partir de mapaActual.bares[i].
+const DEF_BARES=[];
+for(let i=0;i<N_BARES;i++) DEF_BARES.push({ nombre:NOMBRES[i], color:PALETA[i%PALETA.length],
+  abierto:i===0, traspaso:TRASPASO[i], base:i+1, tema:0, ups:upsDe(i),
+  x:0,y:0,w:BW,h:BH,doorX:0,entrada:{x:0,y:0},
+  humo:Efectos.crearFuenteHumo(), toldoFase:Math.random()*1000 });
 
-const mapa=[]; const DEF_BARES=[]; const CASAS=[]; const PLAZAS=[]; const FAROLAS=[]; const BANCOS=[]; const MACETAS=[];
-function construirCiudad(){
-  mapa.length=0; DEF_BARES.length=0; CASAS.length=0; PLAZAS.length=0; FAROLAS.length=0; BANCOS.length=0; MACETAS.length=0;
-  for(let y=0;y<ALTO;y++){ const f=[]; for(let x=0;x<ANCHO;x++)
-    f.push((x===0||y===0||x===ANCHO-1||y===ALTO-1)?2:0); mapa.push(f); }
-  // Calles: bandas completas de CALLE_W tiles entre filas/columnas de parcelas (no tras la última).
-  for(let r=0;r<FILAS_MANZANAS-1;r++){ const y0=MY+r*(PARCELA_H+CALLE_W)+PARCELA_H;
-    for(let y=y0;y<y0+CALLE_W;y++) for(let x=1;x<ANCHO-1;x++) mapa[y][x]=3; }
-  for(let c=0;c<COLS_MANZANAS-1;c++){ const x0=MX+c*(PARCELA_W+CALLE_W)+PARCELA_W;
-    for(let x=x0;x<x0+CALLE_W;x++) for(let y=1;y<ALTO-1;y++) mapa[y][x]=3; }
-  // Farolas: una en el centro de cada cruce de calles (mobiliario urbano + luz nocturna, ver EFECTOS).
-  for(let r=0;r<FILAS_MANZANAS-1;r++) for(let c=0;c<COLS_MANZANAS-1;c++){
-    const fx=MX+c*(PARCELA_W+CALLE_W)+PARCELA_W+1, fy=MY+r*(PARCELA_H+CALLE_W)+PARCELA_H+1;
-    mapa[fy][fx]=4; FAROLAS.push({x:fx,y:fy});
-  }
+let mapaActual=CiudadModelo.crearMapaPorDefecto();
 
-  let siguienteBar=0;
-  for(let idx=0;idx<N_PARCELAS;idx++){
-    const r=Math.floor(idx/COLS_MANZANAS), c=idx%COLS_MANZANAS;
-    const x=MX+c*(PARCELA_W+CALLE_W)+1, y=MY+r*(PARCELA_H+CALLE_W)+1; // +1 = margen/acera de la parcela
-    const tipo=PARCELAS_ESPECIALES[idx];
-    if(tipo==='plaza'){ PLAZAS.push({x,y,w:BW,h:BH});
-      // Mobiliario de la plaza: bancos (bloquean, borde inferior) y macetas (decorativas, esquinas
-      // superiores) — no ocupan el centro de la parcela, así nunca estorban el paso.
-      BANCOS.push({x:x+1,y:y+BH-1}); BANCOS.push({x:x+BW-2,y:y+BH-1});
-      MACETAS.push({x:x,y:y}); MACETAS.push({x:x+BW-1,y:y});
-      continue; }
-    if(tipo==='casa'){ CASAS.push({x,y,w:BW,h:BH,variante:CASAS.length});
-      for(let yy=y;yy<y+BH;yy++) for(let xx=x;xx<x+BW;xx++) mapa[yy][xx]=1;
-      continue; }
-    const i=siguienteBar++; if(i>=N_BARES) continue; // no debería pasar: 20 parcelas libres exactas
-    const doorX=x+2;
-    DEF_BARES.push({ nombre:NOMBRES[i], x,y,w:BW,h:BH, doorX, color:PALETA[i%PALETA.length],
-      abierto:i===0, traspaso:TRASPASO[i], base:i+1, tema:0, ups:upsDe(i),
-      humo:{particulas:[],acumulador:Math.random()*900}, toldoFase:Math.random()*1000 });
+/* Rejilla de tiles de runtime (render + colisión). Códigos: 0 césped, 3 asfalto, 6 acera,
+   7 plaza, 1 edificio, 2 árbol, 4 farola, 5 banco, 10+i puerta del bar i. Derivada SIEMPRE
+   de mapaActual por aplicarMapa(); no se edita a mano. */
+const mapa=[]; const CASAS=[]; const FAROLAS=[]; const BANCOS=[]; const MACETAS=[];
+const COD_TERRENO={'.':0,'a':3,'c':6,'p':7};
+function aplicarMapa(m){
+  mapaActual=m;
+  mapa.length=0; CASAS.length=0; FAROLAS.length=0; BANCOS.length=0; MACETAS.length=0;
+  for(let y=0;y<ALTO;y++) mapa.push([...m.terreno[y]].map(ch=>COD_TERRENO[ch]??0));
+  for(const e of m.deco){
+    if(e.t==='casa'){ CASAS.push({x:e.x,y:e.y,w:BW,h:BH,variante:e.v||0});
+      for(let yy=e.y;yy<e.y+BH;yy++) for(let xx=e.x;xx<e.x+BW;xx++) mapa[yy][xx]=1; }
+    else if(e.t==='arbol') mapa[e.y][e.x]=2;
+    else if(e.t==='farola'){ mapa[e.y][e.x]=4; FAROLAS.push({x:e.x,y:e.y}); }
+    else if(e.t==='banco'){ mapa[e.y][e.x]=5; BANCOS.push({x:e.x,y:e.y}); }
+    else if(e.t==='maceta') MACETAS.push({x:e.x,y:e.y});
   }
-  DEF_BARES.forEach((b,i)=>{ for(let y=b.y;y<b.y+b.h;y++) for(let x=b.x;x<b.x+b.w;x++) mapa[y][x]=1;
-    mapa[b.y+b.h][b.doorX]=10+i; b.entrada={x:b.doorX,y:b.y+b.h+1}; });
-  BANCOS.forEach(banco=>{ mapa[banco.y][banco.x]=5; });
+  // Bares al final (sus puertas mandan sobre cualquier deco mal colocada; el editor no deja
+  // guardar esas situaciones de todos modos, esto es solo robustez de carga).
+  m.bares.forEach((c,i)=>{ const b=DEF_BARES[i];
+    b.x=c.x; b.y=c.y; b.doorX=c.x+c.puerta;
+    for(let yy=b.y;yy<b.y+b.h;yy++) for(let xx=b.x;xx<b.x+b.w;xx++) mapa[yy][xx]=1;
+    mapa[b.y+b.h][b.doorX]=10+i; b.entrada={x:b.doorX,y:b.y+b.h+1};
+  });
 }
-construirCiudad();
+aplicarMapa(mapaActual);
 
 const BLOQUEA=new Set([1,2,4,5]); const esPuerta=c=>c>=10 && c<10+N_BARES;
 const bares={}; DEF_BARES.forEach((b,i)=>bares[10+i]=b);
 
-// Spawn: junto a la puerta del bar 0 (el barato, abierto por defecto), mirando hacia él.
-const jugador={ tx:DEF_BARES[0].entrada.x, ty:DEF_BARES[0].entrada.y,
-  px:DEF_BARES[0].entrada.x*TILE, py:DEF_BARES[0].entrada.y*TILE,
+// Spawn: delante de la puerta del bar 0 (lo decide el modelo, coherente con el BFS).
+const spawn0=CiudadModelo.spawnDe(mapaActual);
+const jugador={ tx:spawn0.x, ty:spawn0.y, px:spawn0.x*TILE, py:spawn0.y*TILE,
   mirando:'up', moviendo:false, ox:0,oy:0,dx:0,dy:0,t:0 };
 
-/* Verificación de transitabilidad: BFS desde el spawn sobre las mismas reglas de movimiento
-   (BLOQUEA) para confirmar que las 20 puertas son alcanzables a pie. Barato (~N tiles) y se deja
-   como red de seguridad permanente: si el futuro editor desconecta un bar sin querer, avisa por
-   consola en vez de fallar en silencio. */
+// Si el mapa cambia debajo del jugador (cargar partida con mapa propio, guardar en el editor)
+// y su casilla queda bloqueada, se le recoloca en el spawn — nunca atrapado dentro de un muro.
+function asegurarJugadorLibre(){
+  const c=mapa[jugador.ty]&&mapa[jugador.ty][jugador.tx];
+  if(c===undefined || BLOQUEA.has(c)){ const s=CiudadModelo.spawnDe(mapaActual);
+    jugador.tx=s.x; jugador.ty=s.y; jugador.px=s.x*TILE; jugador.py=s.y*TILE; jugador.moviendo=false; }
+}
+
+/* Transitabilidad: delega en el modelo (misma lógica pura que prueba test/ciudad.mjs y que
+   usará el editor para NO dejar guardar mapas con bares aislados). */
 function verificarTransitabilidad(){
-  const anda=(x,y)=> x>=0&&y>=0&&x<ANCHO&&y<ALTO && !BLOQUEA.has(mapa[y][x]);
-  const inicio={x:jugador.tx,y:jugador.ty};
-  const visto=new Set([inicio.y*ANCHO+inicio.x]); const cola=[inicio];
-  while(cola.length){ const {x,y}=cola.shift();
-    for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){ const nx=x+dx, ny=y+dy;
-      if(!anda(nx,ny)) continue; const k=ny*ANCHO+nx; if(visto.has(k)) continue;
-      visto.add(k); cola.push({x:nx,y:ny}); } }
-  const inaccesibles=DEF_BARES.filter(b=>!visto.has(b.entrada.y*ANCHO+b.entrada.x));
-  if(inaccesibles.length) console.warn('⚠️ Bares no alcanzables a pie desde el spawn:', inaccesibles.map(b=>b.nombre));
-  else console.log(`✅ Ciudad transitable: ${DEF_BARES.length}/${DEF_BARES.length} puertas alcanzables desde el spawn.`);
-  return inaccesibles;
+  const r=CiudadModelo.transitabilidad(mapaActual);
+  if(!r.ok) console.warn('⚠️ Bares no alcanzables a pie desde el spawn:', r.inaccesibles.map(i=>DEF_BARES[i].nombre));
+  else console.log(`✅ Ciudad transitable: ${N_BARES}/${N_BARES} puertas alcanzables desde el spawn.`);
+  return r;
 }
 verificarTransitabilidad();
+
+// Recarga completa de la ciudad en runtime (cargar mapa guardado / guardar desde el editor).
+// Definida aquí; llama a piezas declaradas más abajo (cache, peatones) — solo usarla tras la carga.
+function recargarCiudad(m){ aplicarMapa(m); asegurarJugadorLibre(); construirCacheCiudad(); inicializarPeatones(); verificarTransitabilidad(); }
 // inicializarPeatones()/construirCacheCiudad() se llaman más abajo, tras la sección DIBUJO
 // (dependen de PEATONES/cacheCiudad, declarados ahí — llamarlas aquí caería en su TDZ).
 
@@ -457,56 +474,22 @@ function tickEconomia(dt){ acumSeg+=dt;
 
 /* ---------- DIBUJO (mundo) ---------- */
 const cv=$('lienzo'), ctx=cv.getContext('2d'); ctx.imageSmoothingEnabled=false;
-function oscurecer(hex,f){ const n=parseInt(hex.slice(1),16);
-  return `rgb(${Math.round(((n>>16)&255)*f)},${Math.round(((n>>8)&255)*f)},${Math.round((n&255)*f)})`; }
-function mezclarColor(hexA,hexB,t){ const a=parseInt(hexA.slice(1),16), b=parseInt(hexB.slice(1),16);
-  const ar=(a>>16)&255, ag=(a>>8)&255, az=a&255, br=(b>>16)&255, bg=(b>>8)&255, bz=b&255;
-  return `rgb(${Math.round(ar+(br-ar)*t)},${Math.round(ag+(bg-ag)*t)},${Math.round(az+(bz-az)*t)})`; }
-// Un bar cerrado conserva su color de identidad pero "apagado": se mezcla hacia un marrón cálido
-// oscuro (nunca hacia gris frío) — ESTETICA.md §2/§5 + decisión del dueño sobre bares cerrados.
-function apagar(hex){ return mezclarColor(hex,'#3a2f24',.6); }
+// Helpers de efectos/color: viven en efectos.js (módulo reutilizable) — aquí solo alias.
+const {oscurecer, pulso, resplandor, actualizarHumo, dibujarHumo, dibujarPersona}=Efectos;
 function fmt(n){ n=Math.floor(n); if(n<1000)return ''+n;
   if(n<1e6)return (n/1000).toFixed(n<1e4?1:0).replace('.0','')+'k';
   if(n<1e9)return (n/1e6).toFixed(1).replace('.0','')+'M';
   if(n<1e12)return (n/1e9).toFixed(1).replace('.0','')+'B'; return (n/1e12).toFixed(1).replace('.0','')+'T'; }
-function camara(){ let cx=jugador.px-(VW*TILE)/2+TILE/2, cy=jugador.py-(VH*TILE)/2+TILE/2;
+function camara(){ // en modo editor la cámara es libre (camEd, la mueven flechas/dpad); si no, sigue al jugador
+  let cx=modoEditor?camEd.x:jugador.px-(VW*TILE)/2+TILE/2, cy=modoEditor?camEd.y:jugador.py-(VH*TILE)/2+TILE/2;
   cx=Math.max(0,Math.min(cx,ANCHO*TILE-VW*TILE)); cy=Math.max(0,Math.min(cy,ALTO*TILE-VH*TILE)); return {cx,cy}; }
-/* Acera: anillo de 1 casilla de hierba pegada a una fachada de edificio, para leerse como
-   "ciudad" (ESTETICA.md §5). Solo afecta al render; no toca mapa/colisión. */
-function esAcera(x,y){ const vecino=(dx,dy)=>{ const nx=x+dx,ny=y+dy;
-    return nx>=0&&ny>=0&&nx<ANCHO&&ny<ALTO&&mapa[ny][nx]===1; };
-  return vecino(1,0)||vecino(-1,0)||vecino(0,1)||vecino(0,-1); }
+/* La acera ya no se deriva: es terreno explícito ('c') en mapaActual — el editor la pinta. */
 
-/* ---------- EFECTOS (funciones reutilizables — la fase de interiores de bar las reutilizará) ----------
-   Nada de lógica de juego aquí dentro: solo helpers genéricos de dibujo/animación. */
-function pulso(t,periodoMs){ return (Math.sin((t/periodoMs)*Math.PI*2)+1)/2; } // oscilación suave 0..1
-function hexConAlpha(hex,a){ const n=parseInt(hex.slice(1),16); return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${a})`; }
-function resplandor(g,x,y,radio,color,intensidad){ if(intensidad<=0) return;
-  const grad=g.createRadialGradient(x,y,0,x,y,radio);
-  grad.addColorStop(0,hexConAlpha(color,intensidad)); grad.addColorStop(1,hexConAlpha(color,0));
-  g.fillStyle=grad; g.beginPath(); g.arc(x,y,radio,0,Math.PI*2); g.fill(); }
-// Humo: una "fuente" es un objeto {particulas,acumulador} propio de quien lo emite (cada bar
-// abierto tiene el suyo — ver construirCiudad). Reutilizable por cualquier emisor futuro.
-function actualizarHumo(fuente,dt){ fuente.acumulador+=dt;
-  if(fuente.acumulador>950){ fuente.acumulador=0; fuente.particulas.push({dx:(Math.random()-.5)*4,edad:0,vida:2000+Math.random()*700}); }
-  if(fuente.particulas.length){ fuente.particulas.forEach(p=>p.edad+=dt); fuente.particulas=fuente.particulas.filter(p=>p.edad<p.vida); } }
-function dibujarHumo(g,fuente,x,y){ fuente.particulas.forEach(p=>{ const t=p.edad/p.vida, alpha=(1-t)*.3;
-  if(alpha<=0) return; g.fillStyle=`rgba(210,206,198,${alpha.toFixed(3)})`;
-  g.beginPath(); g.arc(x+p.dx*(1+t*2), y-t*24, 3+t*5, 0, Math.PI*2); g.fill(); }); }
-// Ciclo día/noche: ~5 min por vuelta (CICLO_MS), curva suave (nunca un corte brusco). `n` (tecla
-// de debug, ver ENTRADAS) multiplica la velocidad para probarlo rápido sin esperar 5 minutos.
+/* EFECTOS: viven en efectos.js (reutilizables por la fase de interiores). Aquí solo queda el
+   reloj del ciclo día/noche, que es estado del JUEGO, no un helper genérico. `n` (tecla de
+   debug, ver ENTRADAS) multiplica la velocidad para probarlo sin esperar 5 minutos. */
 const CICLO_MS=5*60*1000; let reloj=0, cicloVelocidad=1;
 function cicloDiaNoche(msTotal){ const fase=(msTotal%CICLO_MS)/CICLO_MS; return (1-Math.cos(fase*Math.PI*2))/2; }
-// Dibuja a CUALQUIER persona (jugador o peatón decorativo) con la misma silueta — reutilizable.
-function dibujarPersona(g,jx,jy,S,mirando,bob){ jy+=bob||0;
-  g.fillStyle='rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(jx+TILE/2,jy+TILE-3,10,4,0,0,7); g.fill();
-  g.fillStyle='#2a2320'; g.fillRect(jx+10,jy+26,4,4); g.fillRect(jx+18,jy+26,4,4);
-  g.fillStyle=S.delantal; g.fillRect(jx+8,jy+16,16,12);
-  g.fillStyle=S.camisa; g.fillRect(jx+8,jy+13,16,5);
-  const up=mirando==='up'; g.fillStyle=up?S.pelo:S.piel; g.fillRect(jx+10,jy+4,12,10);
-  g.fillStyle=S.pelo; g.fillRect(jx+9,jy+3,14,4);
-  if(!up){ g.fillStyle='#2a2320'; const oj={down:[[12,10],[18,10]],left:[[11,10]],right:[[17,10]]}[mirando]||[];
-    for(const [ox,oy] of oj) g.fillRect(jx+ox,jy+oy,3,3); } }
 
 /* ---------- CACHÉ DE CIUDAD (rendimiento) ----------
    Todo lo ESTÁTICO (suelo, edificios, casas, mobiliario) se pinta UNA vez en un canvas offscreen;
@@ -514,61 +497,24 @@ function dibujarPersona(g,jx,jy,S,mirando,bob){ jy+=bob||0;
    Se reconstruye entera cuando cambia qué bares están abiertos (barato en tiempo: 20-30 edificios,
    nunca por frame) — ver aplicarEstado()/hacerReforma()/compra de traspaso. */
 let cacheCiudad=null, ctxCache=null;
-function dibujarSueloCache(){ for(let y=0;y<ALTO;y++) for(let x=0;x<ANCHO;x++){
-  const sx=x*TILE, sy=y*TILE, c=mapa[y][x], par=(x+y)%2===0;
-  if(c===3||c===4||esPuerta(c)){ ctxCache.fillStyle=par?COL.asfalto:COL.asfalto2; ctxCache.fillRect(sx,sy,TILE,TILE); }
-  else if((c===0||c===5)&&esAcera(x,y)){ ctxCache.fillStyle=COL.acera; ctxCache.fillRect(sx,sy,TILE,TILE); }
-  else{ ctxCache.fillStyle=par?COL.cesped:COL.cesped2; ctxCache.fillRect(sx,sy,TILE,TILE);
-    if((x*7+y*13)%5===0){ ctxCache.fillStyle='rgba(255,255,255,.05)'; ctxCache.fillRect(sx+6,sy+8,3,3);} }
-  if(c===2){ ctxCache.fillStyle=COL.tronco; ctxCache.fillRect(sx+TILE/2-3,sy+16,6,12);
-    ctxCache.fillStyle=COL.arbolT; ctxCache.beginPath(); ctxCache.arc(sx+TILE/2,sy+13,13,0,7); ctxCache.fill();
-    ctxCache.fillStyle=COL.arbol; ctxCache.beginPath(); ctxCache.arc(sx+TILE/2-2,sy+11,9,0,7); ctxCache.fill(); }
-  if(c===4){ ctxCache.fillStyle=COL.farola; ctxCache.fillRect(sx+TILE/2-2,sy+6,4,22); } } } // la luz (noche) se dibuja aparte, cada frame
-function dibujarBancoCache(b){ const x=b.x*TILE, y=b.y*TILE;
-  ctxCache.fillStyle='rgba(0,0,0,.2)'; ctxCache.fillRect(x+3,y+24,26,4);
-  ctxCache.fillStyle=COL.tronco; ctxCache.fillRect(x+2,y+14,28,5); ctxCache.fillRect(x+4,y+19,3,8); ctxCache.fillRect(x+25,y+19,3,8); }
-function dibujarMacetaCache(m){ const x=m.x*TILE, y=m.y*TILE;
-  ctxCache.fillStyle=COL.tejado[0]; ctxCache.beginPath(); ctxCache.moveTo(x+9,y+18); ctxCache.lineTo(x+23,y+18);
-    ctxCache.lineTo(x+20,y+30); ctxCache.lineTo(x+12,y+30); ctxCache.closePath(); ctxCache.fill();
-  ctxCache.fillStyle=COL.arbol; ctxCache.beginPath(); ctxCache.arc(x+16,y+14,8,0,Math.PI*2); ctxCache.fill(); }
-// Casas decorativas: 2-3 variantes de fachada (color Y disposición de ventanas), para que la
-// manzana no se sienta repetitiva — ESTETICA.md pide "2-3 variantes".
-function dibujarCasaCache(b){ const x0=b.x*TILE, y0=b.y*TILE, w=b.w*TILE, h=b.h*TILE, v=b.variante%3;
-  const facha=COL.casa[b.variante%COL.casa.length], tej=COL.tejado[b.variante%COL.tejado.length];
-  ctxCache.fillStyle='rgba(0,0,0,.22)'; ctxCache.fillRect(x0+4,y0+h-2,w,7);
-  ctxCache.fillStyle=facha; ctxCache.fillRect(x0,y0+8,w,h-8);
-  ctxCache.fillStyle=tej; ctxCache.fillRect(x0-2,y0,w+4,11);
-  const ventanas = v===0 ? [[x0+9,14],[x0+w-23,14]] : v===1 ? [[x0+7,10],[x0+w-17,10],[x0+w/2-5,10]] : [[x0+w/2-7,16]];
-  ventanas.forEach(([vx,vs])=>{ ctxCache.fillStyle=oscurecer(tej,.5); ctxCache.fillRect(vx,y0+18,vs,vs);
-    ctxCache.strokeStyle='rgba(0,0,0,.3)'; ctxCache.lineWidth=1; ctxCache.strokeRect(vx,y0+18,vs,vs); });
-  ctxCache.fillStyle=oscurecer(facha,.4); ctxCache.fillRect(x0+w/2-6,y0+h-14,12,14); }
-// Bar: fachada base (estática) — ventanas cálidas/persiana, letrero propio con el color de
-// identidad del bar, toldo SIN el balanceo (eso se dibuja cada frame, ver dibujarEdificioVida).
-function dibujarEdificioCache(b,i){ const x0=b.x*TILE, y0=b.y*TILE, w=b.w*TILE, h=b.h*TILE, ab=b.abierto;
-  const cCerrado=apagar(b.color);
-  ctxCache.fillStyle='rgba(0,0,0,.22)'; ctxCache.fillRect(x0+4,y0+h-2,w,7);
-  ctxCache.fillStyle=ab?b.color:cCerrado; ctxCache.fillRect(x0,y0+8,w,h-8);
-  ctxCache.fillStyle=oscurecer(ab?b.color:cCerrado,.55); ctxCache.fillRect(x0-2,y0,w+4,11);
-  [x0+9,x0+w-23].forEach(vx=>{
-    ctxCache.fillStyle=ab?'#ffe9a8':oscurecer(cCerrado,.5); ctxCache.fillRect(vx,y0+18,14,14);
-    ctxCache.strokeStyle='rgba(0,0,0,.35)'; ctxCache.lineWidth=2; ctxCache.strokeRect(vx,y0+18,14,14);
-    if(!ab){ ctxCache.strokeStyle='rgba(0,0,0,.3)'; ctxCache.lineWidth=1; // persiana bajada (lamas)
-      for(let ly=y0+21;ly<y0+31;ly+=3){ ctxCache.beginPath(); ctxCache.moveTo(vx+1,ly); ctxCache.lineTo(vx+13,ly); ctxCache.stroke(); } } });
-  const dx=b.doorX*TILE, dy=(b.y+b.h)*TILE, signY=y0+h-4;
-  ctxCache.fillStyle=oscurecer(b.color,.4); ctxCache.fillRect(dx-1,signY-11,TILE+2,3); // barra del letrero
-  ctxCache.fillStyle=b.color; ctxCache.fillRect(dx+2,signY-9,TILE-4,7); // letrero propio (color de identidad)
-  ctxCache.strokeStyle='rgba(0,0,0,.3)'; ctxCache.lineWidth=1; ctxCache.strokeRect(dx+2,signY-9,TILE-4,7);
-  ctxCache.fillStyle='#2a1c12'; ctxCache.fillRect(dx+6,dy-2,TILE-12,TILE-2);
-  if(ab) { ctxCache.fillStyle='#4a3220'; ctxCache.fillRect(dx+6,dy-2,TILE-12,4); } // base del toldo
-  else { ctxCache.strokeStyle='rgba(0,0,0,.45)'; ctxCache.lineWidth=2;
-    for(let k=2;k<TILE;k+=5){ ctxCache.beginPath(); ctxCache.moveTo(dx+6,dy-2+k); ctxCache.lineTo(dx+TILE-6,dy-2+k); ctxCache.stroke(); } } }
+const TIPO_TERRENO={'.':'cesped','a':'asfalto','c':'acera','p':'plaza'};
 function construirCacheCiudad(){
   if(!cacheCiudad){ cacheCiudad=document.createElement('canvas'); ctxCache=cacheCiudad.getContext('2d'); ctxCache.imageSmoothingEnabled=false; }
   cacheCiudad.width=ANCHO*TILE; cacheCiudad.height=ALTO*TILE;
-  dibujarSueloCache();
-  CASAS.forEach(dibujarCasaCache);
-  DEF_BARES.forEach((b,i)=>dibujarEdificioCache(b,i));
-  BANCOS.forEach(dibujarBancoCache); MACETAS.forEach(dibujarMacetaCache);
+  const terrenoEnDe=(x,y)=>(dx,dy)=>{ const nx=x+dx, ny=y+dy;
+    return (nx>=0&&ny>=0&&nx<ANCHO&&ny<ALTO) ? mapaActual.terreno[ny][nx] : '.'; };
+  // 1) suelo (todo desde el TERRENO del modelo; el arte decide carriles/bordillos mirando vecinos)
+  for(let y=0;y<ALTO;y++) for(let x=0;x<ANCHO;x++)
+    ArteCiudad.dibujarTile(ctxCache, TIPO_TERRENO[mapaActual.terreno[y][x]]||'cesped', x*TILE, y*TILE, x, y, terrenoEnDe(x,y));
+  // 2) paso de cebra delante de cada bar cuya puerta dé a una calle (cruza las filas de asfalto)
+  DEF_BARES.forEach(b=>{ const px=b.doorX, py0=b.y+b.h+1; let filas=0;
+    while(py0+filas<ALTO && mapaActual.terreno[py0+filas][px]==='a') filas++;
+    if(filas>0) ArteCiudad.dibujarPasoCebra(ctxCache, px*TILE, py0*TILE, filas*TILE); });
+  // 3) edificios y props (el arte es intercambiable: ver cabecera de ciudad-arte.js)
+  CASAS.forEach(c=>ArteCiudad.dibujarCasa(ctxCache,{sx:c.x*TILE, sy:c.y*TILE, w:c.w*TILE, h:c.h*TILE, variante:c.variante}));
+  DEF_BARES.forEach(b=>ArteCiudad.dibujarEdificioBar(ctxCache,{sx:b.x*TILE, sy:b.y*TILE, w:b.w*TILE, h:b.h*TILE,
+    color:b.color, abierto:b.abierto, puertaSx:b.doorX*TILE}));
+  for(const e of mapaActual.deco) if(e.t!=='casa') ArteCiudad.dibujarProp(ctxCache, e.t, e.x*TILE, e.y*TILE, e.v||0);
 }
 
 /* ---------- VIDA (dinámico, se redibuja cada frame encima de la caché) ---------- */
@@ -580,8 +526,10 @@ function dibujarEdificioVida(b,cx,cy,tNoche,dt){ if(!b.abierto) return;
   const ax=dx-6+sway, ay=dy-13, aw=TILE+12;
   for(let s=0;s<aw;s+=8){ ctx.fillStyle=(Math.floor(s/8)%2)?b.color:'#f2e9d8'; ctx.fillRect(ax+s,ay,8,10); }
   ctx.fillStyle='rgba(0,0,0,.18)'; ctx.fillRect(ax,ay+10,aw,2);
-  const glow=.18+tNoche*.4;
-  resplandor(ctx,x0+16,y0+25,16,COL.luz,glow); resplandor(ctx,x0+w-16,y0+25,16,COL.luz,glow);
+  const glow=.18+tNoche*.4; // ventanas del arte nuevo: dos plantas + escaparate (ver ciudad-arte.js)
+  resplandor(ctx,x0+23,y0+30,14,COL.luz,glow); resplandor(ctx,x0+w-23,y0+30,14,COL.luz,glow);
+  resplandor(ctx,x0+23,y0+60,14,COL.luz,glow); resplandor(ctx,x0+w-23,y0+60,14,COL.luz,glow);
+  resplandor(ctx,x0+w/2,y0+b.h*TILE-22,22,COL.luz,glow*.9); // escaparate de la planta baja
   actualizarHumo(b.humo,dt); dibujarHumo(ctx,b.humo,x0+w-8,y0+2);
 }
 // Tinte + farolas encendidas: se dibuja ANTES de la vida de los bares/peatones/jugador, así el
@@ -620,7 +568,8 @@ function dibujarMundo(dt){ const {cx,cy}=camara(); ctx.clearRect(0,0,cv.width,cv
   dibujarNoche(cx,cy,tNoche);
   DEF_BARES.forEach(b=>dibujarEdificioVida(b,cx,cy,tNoche,dt));
   actualizarPeatones(dt); dibujarPeatones(cx,cy);
-  dibujarJugador(cx,cy); dibujarEtiqueta(cx,cy); }
+  dibujarJugador(cx,cy); dibujarEtiqueta(cx,cy);
+  if(modoEditor) dibujarEditorOverlay(cx,cy); }
 
 inicializarPeatones();
 construirCacheCiudad(); // se reconstruye de nuevo en iniciarPartida()/aplicarEstado() con el estado real cargado
@@ -971,6 +920,7 @@ function dibujarHUD(){ $('dinero').textContent=fmt(dinero); $('porSeg').textCont
 $('btnTienda').onclick=abrirTienda; $('btnDiario').onclick=abrirDiario;
 $('btnRanking').onclick=abrirRanking; $('btnReforma').onclick=abrirReforma;
 $('btnMisiones').onclick=abrirMisiones;
+$('btnEditor').onclick=()=>abrirEditor();
 
 /* ---------- BACKEND (registro real, guardado en nube, ranking en vivo) ----------
    API_BASE = tu PC ahora; cámbialo por tu dominio al desplegar.
@@ -1018,6 +968,10 @@ cargarConfigRemota();
    se pierde por un guardado viejo o repetido. */
 function serializarEstado(){ return { v:4, ts:Date.now(), dinero, gemas, estrellas, boostHasta, totalGanado, totalRun, racha,
   skinActual, skins:[...skinsPropias], temas:[...temasPropios], misiones, tutorialHecho,
+  // Colocaciones + terreno de la ciudad (campo opcional: un cliente viejo lo ignora). Si el
+  // EDITOR está abierto, mapaActual es la copia de trabajo AÚN SIN VALIDAR: el autoguardado
+  // de 45s debe persistir el último mapa bueno (el original), nunca la copia a medias.
+  mapa: (modoEditor&&mapaOriginalEditor)?mapaOriginalEditor:mapaActual,
   bares: DEF_BARES.map(b=>({ ab:b.abierto, tema:b.tema, nom:b.nombre, n:b.ups.map(u=>u.n) })) }; }
 function aplicarEstado(s){ if(!s||s.v!==4) return false;
   dinero=s.dinero||0; gemas=s.gemas||0; estrellas=s.estrellas||0; boostHasta=s.boostHasta||0;
@@ -1027,7 +981,12 @@ function aplicarEstado(s){ if(!s||s.v!==4) return false;
   misiones=s.misiones||null; tutorialHecho=!!s.tutorialHecho;
   (s.bares||[]).forEach((bs,i)=>{ const b=DEF_BARES[i]; if(!b)return; b.abierto=!!bs.ab; b.tema=bs.tema||0;
     if(bs.nom) b.nombre=bs.nom; (bs.n||[]).forEach((n,ui)=>{ if(b.ups[ui]) b.ups[ui].n=n; }); });
-  construirCacheCiudad(); // qué bares están abiertos pudo cambiar (carga inicial o fusión de otro dispositivo)
+  // MIGRACIÓN SIN PÉRDIDA: partidas de antes de los mapas personalizados no traen s.mapa (o
+  // podría venir corrupto): se les deja el mapa por defecto ya aplicado al arrancar, y TODO lo
+  // demás (dinero, bares abiertos, niveles...) se aplica igual que siempre (código de arriba,
+  // intacto). Si trae un mapa válido, se recarga la ciudad con él.
+  if(s.mapa && CiudadModelo.validarMapa(s.mapa).ok) recargarCiudad(s.mapa);
+  else construirCacheCiudad(); // qué bares están abiertos pudo cambiar (carga inicial o fusión)
   return true; }
 function cargarLocal(){ const c=lsGet('imperio_estado'); if(c){ try{ return aplicarEstado(JSON.parse(c)); }catch{} } return false; }
 
@@ -1153,6 +1112,160 @@ addEventListener('load', ()=>setTimeout(ajustarEscalaJuego,150)); // por si la f
 document.documentElement.lang=idiomaActual;
 actualizarTextosEstaticos();
 
+/* ---------- EDITOR DE CIUDAD ----------
+   Modo editar sobre una COPIA de trabajo del mapa (mapaEdicion): pintar terreno arrastrando,
+   colocar/quitar props y casas, mover bares (fantasma de huella 5×4) y fijar su puerta, con
+   deshacer/rehacer. Al guardar: validarMapa + BFS de transitabilidad — si algún bar quedara
+   sin camino NO se guarda y se avisa de cuáles. LÍMITES DUROS: el editor solo toca terreno y
+   colocaciones; jamás la economía, la temática, el nombre o el estado abierto/cerrado de un
+   bar (identidad), ni crea/borra bares. Salir sin guardar restaura el mapa original. */
+let modoEditor=false, herramienta='asfalto', mapaEdicion=null, mapaOriginalEditor=null;
+let pilaUndo=[], pilaRedo=[], barEnMano=null, tileHover=null, cacheSucia=false, pintando=false, trazoIniciado=false;
+const camEd={x:0,y:0};
+const HERRAMIENTAS=[['cesped','🌱'],['asfalto','🛣️'],['acera','🚶'],['plaza','🏞️'],
+  ['arbol','🌳'],['farola','🏮'],['banco','🪑'],['maceta','🪴'],['casa','🏠'],
+  ['moverBar','🚚'],['puerta','🚪'],['borrar','🧽']];
+const TERRENO_DE={cesped:'.',asfalto:'a',acera:'c',plaza:'p'};
+const esTerrenoHerr=h=>h in TERRENO_DE;
+
+function msgEditor(t){ $('editorMsg').textContent=t; }
+function pintarBarraEditor(){
+  const cont=$('editorHerr'); cont.innerHTML='';
+  HERRAMIENTAS.forEach(([id,emo])=>{ const b=document.createElement('button');
+    b.textContent=emo; b.title=L.editor[id]; if(herramienta===id) b.classList.add('activa');
+    b.onclick=()=>{ herramienta=id; barEnMano=null;
+      msgEditor(id==='puerta'?L.editor.msgPuerta:L.editor.ayuda); pintarBarraEditor(); };
+    cont.appendChild(b); });
+  const boton=(txt,fn,title)=>{ const b=document.createElement('button'); b.textContent=txt; b.title=title;
+    b.onclick=fn; cont.appendChild(b); };
+  boton('↩️',deshacerEditor,L.editor.deshacer); boton('↪️',rehacerEditor,L.editor.rehacer);
+  boton('💾',guardarEditor,L.editor.guardar); boton('✖',()=>salirEditor(),L.editor.salir);
+}
+function abrirEditor(){ if(escena!=='mundo'||modoEditor) return;
+  modoEditor=true; mapaOriginalEditor=mapaActual;
+  mapaEdicion=JSON.parse(JSON.stringify(mapaActual));
+  pilaUndo=[]; pilaRedo=[]; barEnMano=null; herramienta='asfalto'; tileHover=null;
+  camEd.x=jugador.px-(VW*TILE)/2+TILE/2; camEd.y=jugador.py-(VH*TILE)/2+TILE/2;
+  aplicarMapa(mapaEdicion); construirCacheCiudad();
+  $('editorBar').style.display=''; pintarBarraEditor(); msgEditor(L.editor.ayuda);
+  setTimeout(ajustarEscalaJuego,0);
+}
+function salirEditor(){ if(!modoEditor) return; // descarta cambios y restaura el mapa original
+  modoEditor=false; $('editorBar').style.display='none';
+  recargarCiudad(mapaOriginalEditor);
+  mapaEdicion=null; mapaOriginalEditor=null; barEnMano=null;
+  setTimeout(ajustarEscalaJuego,0);
+}
+function guardarEditor(){
+  const val=CiudadModelo.validarMapa(mapaEdicion);
+  if(!val.ok){ msgEditor(L.editor.msgInvalido(val.errores[0])); return; }
+  const tr=CiudadModelo.transitabilidad(mapaEdicion);
+  if(!tr.ok){ msgEditor(L.editor.msgAislados(tr.inaccesibles.map(i=>DEF_BARES[i].nombre).join(', '))); return; }
+  msgEditor(L.editor.msgGuardado);
+  const nuevo=mapaEdicion;
+  modoEditor=false; mapaEdicion=null; mapaOriginalEditor=null; barEnMano=null;
+  recargarCiudad(nuevo);            // mapaActual = mapa editado, ya validado
+  guardarNube();                    // guardado de siempre (cola offline incluida)
+  setTimeout(()=>{ $('editorBar').style.display='none'; ajustarEscalaJuego(); },800);
+}
+function empujarUndo(){ pilaUndo.push(JSON.stringify(mapaEdicion)); if(pilaUndo.length>40) pilaUndo.shift(); pilaRedo.length=0; }
+function deshacerEditor(){ if(!pilaUndo.length) return; pilaRedo.push(JSON.stringify(mapaEdicion));
+  mapaEdicion=JSON.parse(pilaUndo.pop()); aplicarMapa(mapaEdicion); cacheSucia=true; }
+function rehacerEditor(){ if(!pilaRedo.length) return; pilaUndo.push(JSON.stringify(mapaEdicion));
+  mapaEdicion=JSON.parse(pilaRedo.pop()); aplicarMapa(mapaEdicion); cacheSucia=true; }
+
+// ¿La huella (x,y,w,h) pisa algo que ocupa sitio? (opcionalmente ignorando un bar: el que se mueve)
+function ocupadoEditor(x,y,w,h,ignorarBar){
+  if(x<0||y<0||x+w>ANCHO||y+h>ALTO) return true;
+  const solapa=(ex,ey,ew,eh)=> !(x+w<=ex||ex+ew<=x||y+h<=ey||ey+eh<=y);
+  for(let i=0;i<mapaEdicion.bares.length;i++){ if(i===ignorarBar) continue; const b=mapaEdicion.bares[i];
+    if(solapa(b.x,b.y,BW,BH)) return true;
+    const dx=b.x+b.puerta, dy=b.y+BH; // su casilla de puerta también se respeta
+    if(dx>=x&&dx<x+w&&dy>=y&&dy<y+h) return true; }
+  for(const e of mapaEdicion.deco){ const hh=CiudadModelo.DECO_TIPOS[e.t];
+    if(hh.bloquea&&solapa(e.x,e.y,hh.w,hh.h)) return true; }
+  return false;
+}
+function tileDesdeEvento(e){ const r=cv.getBoundingClientRect(); const {cx,cy}=camara();
+  return { x:Math.floor(((e.clientX-r.left)*(cv.width/r.width)+cx)/TILE),
+           y:Math.floor(((e.clientY-r.top)*(cv.height/r.height)+cy)/TILE) }; }
+
+function usarHerramienta(tx,ty){
+  if(tx<0||ty<0||tx>=ANCHO||ty>=ALTO) return;
+  if(esTerrenoHerr(herramienta)){
+    const ch=TERRENO_DE[herramienta]; const fila=mapaEdicion.terreno[ty];
+    if(fila[tx]===ch) return;
+    if(!trazoIniciado){ empujarUndo(); trazoIniciado=true; } // un undo por trazo, no por casilla
+    mapaEdicion.terreno[ty]=fila.slice(0,tx)+ch+fila.slice(tx+1);
+    aplicarMapa(mapaEdicion); cacheSucia=true; return;
+  }
+  if(herramienta==='borrar'){
+    for(let i=mapaEdicion.deco.length-1;i>=0;i--){ const e=mapaEdicion.deco[i], hh=CiudadModelo.DECO_TIPOS[e.t];
+      if(tx>=e.x&&tx<e.x+hh.w&&ty>=e.y&&ty<e.y+hh.h){ empujarUndo(); mapaEdicion.deco.splice(i,1);
+        aplicarMapa(mapaEdicion); cacheSucia=true; return; } }
+    return;
+  }
+  if(herramienta==='moverBar'){
+    if(barEnMano===null){
+      const i=mapaEdicion.bares.findIndex(b=>tx>=b.x&&tx<b.x+BW&&ty>=b.y&&ty<=b.y+BH);
+      if(i>=0){ barEnMano=i; msgEditor(L.editor.msgMoverCoge(DEF_BARES[i].nombre)); }
+      return;
+    }
+    const b=mapaEdicion.bares[barEnMano], nx=tx-2, ny=ty-1;
+    const puertaLibre=!ocupadoEditor(nx+b.puerta,ny+BH,1,1,barEnMano);
+    if(ny+BH>=ALTO||ocupadoEditor(nx,ny,BW,BH,barEnMano)||!puertaLibre){ msgEditor(L.editor.msgSinSitio); return; }
+    empujarUndo(); mapaEdicion.bares[barEnMano]={x:nx,y:ny,puerta:b.puerta};
+    barEnMano=null; msgEditor(L.editor.ayuda);
+    aplicarMapa(mapaEdicion); cacheSucia=true; return;
+  }
+  if(herramienta==='puerta'){
+    const i=mapaEdicion.bares.findIndex(b=>ty===b.y+BH&&tx>=b.x&&tx<b.x+BW);
+    if(i<0){ msgEditor(L.editor.msgPuerta); return; }
+    empujarUndo(); mapaEdicion.bares[i].puerta=tx-mapaEdicion.bares[i].x;
+    aplicarMapa(mapaEdicion); cacheSucia=true; return;
+  }
+  // props y casas
+  const hh=CiudadModelo.DECO_TIPOS[herramienta]; if(!hh) return;
+  if(ocupadoEditor(tx,ty,hh.w,hh.h)){ msgEditor(L.editor.msgSinSitio); return; }
+  empujarUndo();
+  const e={t:herramienta,x:tx,y:ty};
+  if(herramienta==='casa') e.v=mapaEdicion.deco.filter(d=>d.t==='casa').length%CiudadModelo.DECO_TIPOS.casa.variantes;
+  mapaEdicion.deco.push(e);
+  aplicarMapa(mapaEdicion); cacheSucia=true;
+}
+cv.addEventListener('pointerdown',e=>{ if(!modoEditor) return; e.preventDefault();
+  pintando=true; trazoIniciado=false; const t=tileDesdeEvento(e); tileHover=t; usarHerramienta(t.x,t.y); });
+cv.addEventListener('pointermove',e=>{ if(!modoEditor) return; const t=tileDesdeEvento(e); tileHover=t;
+  if(pintando&&esTerrenoHerr(herramienta)) usarHerramienta(t.x,t.y); });
+addEventListener('pointerup',()=>{ pintando=false; trazoIniciado=false; });
+
+// Cámara libre del editor: flechas/WASD/dpad (mismas teclas de siempre) desplazan la vista.
+function moverCamaraEditor(dt){ const v=.4*dt;
+  camEd.x+=((teclas.right?1:0)-(teclas.left?1:0))*v; camEd.y+=((teclas.down?1:0)-(teclas.up?1:0))*v;
+  camEd.x=Math.max(0,Math.min(camEd.x,ANCHO*TILE-VW*TILE)); camEd.y=Math.max(0,Math.min(camEd.y,ALTO*TILE-VH*TILE)); }
+
+// Capa de UI del editor sobre el frame: rejilla de snapping, casilla bajo el cursor y fantasma
+// (huella del bar en la mano / casa a colocar) en verde si cabe, rojo si no.
+function dibujarEditorOverlay(cx,cy){
+  ctx.strokeStyle='rgba(255,255,255,.06)'; ctx.lineWidth=1;
+  const x0=Math.floor(cx/TILE), y0=Math.floor(cy/TILE);
+  for(let x=x0;x<=x0+VW;x++){ ctx.beginPath(); ctx.moveTo(x*TILE-cx+.5,0); ctx.lineTo(x*TILE-cx+.5,cv.height); ctx.stroke(); }
+  for(let y=y0;y<=y0+VH;y++){ ctx.beginPath(); ctx.moveTo(0,y*TILE-cy+.5); ctx.lineTo(cv.width,y*TILE-cy+.5); ctx.stroke(); }
+  if(!tileHover) return;
+  const hx=tileHover.x*TILE-cx, hy=tileHover.y*TILE-cy;
+  let gw=1, gh=1, gx=tileHover.x, gy=tileHover.y, valida=true, fantasma=false;
+  if(herramienta==='moverBar'&&barEnMano!==null){ fantasma=true; gw=BW; gh=BH; gx=tileHover.x-2; gy=tileHover.y-1;
+    const b=mapaEdicion.bares[barEnMano];
+    valida=gy+BH<ALTO&&!ocupadoEditor(gx,gy,BW,BH,barEnMano)&&!ocupadoEditor(gx+b.puerta,gy+BH,1,1,barEnMano); }
+  else if(herramienta==='casa'){ fantasma=true; gw=5; gh=4; valida=!ocupadoEditor(gx,gy,5,4); }
+  else if(CiudadModelo.DECO_TIPOS[herramienta]) { fantasma=true; valida=!ocupadoEditor(gx,gy,1,1); }
+  if(fantasma){ ctx.fillStyle=valida?'rgba(90,209,120,.30)':'rgba(220,80,60,.35)';
+    ctx.fillRect(gx*TILE-cx,gy*TILE-cy,gw*TILE,gh*TILE);
+    ctx.strokeStyle=valida?'rgba(90,209,120,.9)':'rgba(220,80,60,.9)'; ctx.lineWidth=2;
+    ctx.strokeRect(gx*TILE-cx+1,gy*TILE-cy+1,gw*TILE-2,gh*TILE-2); }
+  else { ctx.strokeStyle='rgba(232,184,75,.9)'; ctx.lineWidth=2; ctx.strokeRect(hx+1,hy+1,TILE-2,TILE-2); }
+}
+
 /* ---------- PWA (instalación + service worker) ----------
    - El SW solo se registra bajo http/https: abrir el HTML con doble clic (file://) sigue
      funcionando exactamente igual que siempre, sin SW ni caché.
@@ -1172,7 +1285,11 @@ if(location.protocol.startsWith('http') && 'serviceWorker' in navigator)
 let ultimo=performance.now();
 function bucle(ahora){ const dt=Math.min(ahora-ultimo,50); ultimo=ahora; tickEconomia(dt);
   reloj+=dt*cicloVelocidad;
-  if(escena==='mundo'){ intentarPaso(); actualizarPaso(dt); dibujarMundo(dt); } dibujarHUD();
+  if(escena==='mundo'){
+    if(modoEditor){ moverCamaraEditor(dt); if(cacheSucia){ construirCacheCiudad(); cacheSucia=false; } }
+    else { intentarPaso(); actualizarPaso(dt); }
+    dibujarMundo(dt);
+  } dibujarHUD();
   requestAnimationFrame(bucle); }
 requestAnimationFrame(bucle);
 

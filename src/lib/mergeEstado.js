@@ -130,5 +130,10 @@ export function fusionarEstados(anterior, entrante) {
     temas: unionArr(anterior.temas, entrante.temas),
     bares: fusionarBares(anterior.bares, entrante.bares, elegirPreferencia),
     misiones: fusionarMisiones(anterior.misiones, entrante.misiones),
+    // Mapa personalizado de la ciudad (colocaciones + terreno, ver ARQUITECTURA-CIUDAD.md):
+    // preferencia PURA — gana el `state` con ts más reciente, ENTERO. Mezclar dos mapas tile a
+    // tile no tiene sentido y podría producir un mapa intransitable. Si solo un lado tiene
+    // mapa, se conserva ese (elegirPreferencia ya hace ese ??). Opaco para la economía.
+    mapa: elegirPreferencia(anterior.mapa, entrante.mapa) ?? null,
   };
 }
