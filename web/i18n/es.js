@@ -72,6 +72,12 @@ window.IDIOMAS.es = {
     notificaciones: '🔔 Avisarme cuando el bote esté lleno',
     notifActivadas: 'Activado',
     notifDenegadas: 'Bloqueadas por el navegador',
+    sonido: '🔊 Sonido',
+    efectos: 'Efectos de sonido',
+    musica: 'Ambiente de bar',
+    volumen: 'Volumen',
+    activar2: 'Activar',
+    desactivar: 'Desactivar',
   },
   notificaciones: {
     boteLlenoTitulo: '🍺 ¡Tu bote está lleno!',

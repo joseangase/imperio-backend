@@ -22,7 +22,7 @@ const ok = (cond, msg) => { console.log(`${cond ? '✅' : '❌'} ${msg}`); if (!
 // AÑÁDELO AQUÍ y a fusionarEstados() (mergeEstado.js) en el mismo commit — para eso existe
 // esta lista. `pase` es excepción deliberada: /save lo IGNORA (propiedad del servidor).
 const CAMPOS_ESTADO = ['v', 'ts', 'dinero', 'gemas', 'estrellas', 'boostHasta', 'totalGanado',
-  'totalRun', 'racha', 'skinActual', 'skins', 'temas', 'misiones', 'tutorialHecho', 'mapa', 'bares', 'plantilla', 'exPlantilla', 'talentos', 'pedidos', 'recetario'];
+  'totalRun', 'racha', 'skinActual', 'skins', 'temas', 'misiones', 'tutorialHecho', 'mapa', 'bares', 'plantilla', 'exPlantilla', 'talentos', 'pedidos', 'recetario', 'ajustes'];
 const SOLO_SERVIDOR = ['pase'];
 
 // extraer los campos reales de serializarEstado() del HTML (parser de llaves a profundidad 1)
