@@ -7,7 +7,7 @@
      API podría devolver estado viejo como si fuera fresco.
    Al cambiar cualquier archivo del juego hay que subir VERSION para que los clientes instalados
    se actualicen (el SW viejo se limpia en activate). */
-const VERSION = 'imperio-v6';
+const VERSION = 'imperio-v7';
 const APP_SHELL = [
   './imperio-de-bares.html',
   './i18n/es.js',
@@ -15,6 +15,7 @@ const APP_SHELL = [
   './monetizacion.js',
   './notificaciones.js',
   './economia.js',
+  './personal.js',
   './ciudad-modelo.js',
   './efectos.js',
   './ciudad-arte.js',

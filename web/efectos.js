@@ -57,6 +57,32 @@
       const oj = { down: [[12, 10], [18, 10]], left: [[11, 10]], right: [[17, 10]] }[mirando] || [];
       for (const [ox, oy] of oj) g.fillRect(jx + ox, jy + oy, 3, 3); } }
 
+  /* Retrato pixel COMPONIBLE por código (empleados — ARQUITECTURA-PERSONAL.md §1): todo sale
+     de la `semilla` (entero del modelo Personal), sin imágenes externas. Combinaciones: 4 pieles
+     × 6 colores × 3 formas de pelo × 4 accesorios × 6 camisas. `t` = lado en px (cuadrado). */
+  const PIELES = ['#e6b58a', '#d9a06b', '#c98a56', '#8a5a3a'];
+  const PELOS = ['#3a2a1c', '#1a1a1a', '#7a4a2b', '#b8860b', '#888888', '#a52a2a'];
+  const CAMISAS = ['#f2e9d8', '#2f7ac0', '#6a8f2f', '#c0532f', '#8f2f7a', '#2f9a8f'];
+  function dibujarRetrato(g, x, y, semilla, t = 32) {
+    const n = semilla >>> 0, u = t / 32;                      // diseñado a 32px, escalable
+    const piel = PIELES[n % 4], pelo = PELOS[(n >> 2) % 6], forma = (n >> 5) % 3;
+    const acc = (n >> 7) % 4, camisa = CAMISAS[(n >> 9) % 6];
+    g.fillStyle = '#241c14'; g.fillRect(x, y, t, t);                    // marco
+    g.fillStyle = camisa; g.fillRect(x + 2 * u, y + 24 * u, 28 * u, 6 * u);   // hombros
+    g.fillStyle = piel; g.fillRect(x + 9 * u, y + 6 * u, 14 * u, 16 * u);     // cara
+    g.fillStyle = pelo;
+    if (forma === 0) g.fillRect(x + 8 * u, y + 4 * u, 16 * u, 5 * u);         // flequillo
+    else if (forma === 1) { g.fillRect(x + 8 * u, y + 4 * u, 16 * u, 4 * u);  // melena
+      g.fillRect(x + 6 * u, y + 6 * u, 3 * u, 12 * u); g.fillRect(x + 23 * u, y + 6 * u, 3 * u, 12 * u); }
+    else { g.fillRect(x + 10 * u, y + 3 * u, 12 * u, 3 * u); }                // rapado
+    g.fillStyle = '#2a2320'; g.fillRect(x + 12 * u, y + 13 * u, 3 * u, 3 * u); g.fillRect(x + 18 * u, y + 13 * u, 3 * u, 3 * u);
+    if (acc === 1) { g.strokeStyle = '#111'; g.lineWidth = u;                 // gafas
+      g.strokeRect(x + 11 * u, y + 12 * u, 5 * u, 5 * u); g.strokeRect(x + 17 * u, y + 12 * u, 5 * u, 5 * u); }
+    else if (acc === 2) { g.fillStyle = '#c0532f'; g.fillRect(x + 13 * u, y + 24 * u, 6 * u, 3 * u); } // pajarita
+    else if (acc === 3) { g.fillStyle = '#4a3220'; g.fillRect(x + 7 * u, y + 2 * u, 18 * u, 4 * u);    // gorro
+      g.fillRect(x + 5 * u, y + 5 * u, 22 * u, 2 * u); }
+  }
+
   raiz.Efectos = { pulso, oscurecer, mezclarColor, hexConAlpha, resplandor,
-    crearFuenteHumo, actualizarHumo, dibujarHumo, dibujarPersona };
+    crearFuenteHumo, actualizarHumo, dibujarHumo, dibujarPersona, dibujarRetrato };
 })(typeof window !== 'undefined' ? window : globalThis);

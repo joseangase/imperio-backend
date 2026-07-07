@@ -30,6 +30,7 @@
      mañana solo se sustituye ciudad-arte.js por otro con el mismo contrato). -->
 <!-- Economía: fuente ÚNICA de fórmulas, compartida con el backend (ver ARQUITECTURA-BACKEND.md §1) -->
 <script src="economia.js"></script>
+<script src="personal.js"></script>
 <script src="ciudad-modelo.js"></script>
 <script src="efectos.js"></script>
 <script src="ciudad-arte.js"></script>
@@ -111,6 +112,8 @@
     border-radius:var(--r-control); cursor:pointer; }
   #editorHerr button.activa{ border-color:var(--oro); background:var(--madera); box-shadow:0 2px 0 var(--sh-madera); }
   #editorHerr button:active{ transform:translateY(2px); }
+  canvas.retrato{ width:32px; height:32px; image-rendering:pixelated; border:var(--b-control) solid var(--borde);
+    border-radius:var(--r-chip); flex:none; }
   #editorMsg{ font-size:var(--t-texto); color:var(--texto-atenuado); line-height:1.7; text-align:center;
     margin-top:var(--sp-1); min-height:14px; }
   .vacio{ visibility:hidden; }
@@ -240,7 +243,8 @@
       <div class="info" id="barInfo"></div>
       <button id="servir"><span id="servirTexto">¡Sirve!</span> (+<span id="porClic">1</span>€)</button>
       <div class="acciones"><button id="btnRenombrar" onclick="abrirRenombrar()">✏️ Renombrar 💎</button>
-        <button id="btnDecorar" onclick="abrirDecorar()">🎨 Decorar 💎</button></div>
+        <button id="btnDecorar" onclick="abrirDecorar()">🎨 Decorar 💎</button>
+        <button id="btnPersonal" onclick="abrirPersonal()">👨‍🍳 Personal</button></div>
       <div id="mejoras" style="display:flex;flex-direction:column;gap:var(--sp-2);"></div>
     </div>
     <button id="salir">↩ Salir a la calle</button>
@@ -337,6 +341,7 @@ function actualizarTextosEstaticos(){
   $('servirTexto').textContent=L.bar.servir;
   $('btnRenombrar').textContent=L.bar.renombrar;
   $('btnDecorar').textContent=L.bar.decorar;
+  $('btnPersonal').textContent='👨‍🍳 '+L.personal.titulo;
   $('salir').textContent=L.bar.salir;
   $('tutorialOk').textContent=L.tutorial.ok;
   $('btnSaltarTutorial').textContent=L.tutorial.saltar;
@@ -433,6 +438,7 @@ let skinActual=0; const skinsPropias=new Set([0]); const temasPropios=new Set([0
 let racha=0, diarioHoy=false, invitadoHecho=false, compartidoHecho=false;
 let ultimaActividad=Date.now();
 let misiones=null; // ver sección MISIONES más abajo
+let plantilla=[], exPlantilla=[]; // empleados (ver sección PERSONAL; la EXISTENCIA la valida el servidor)
 let tutorialHecho=false, tutorialPaso=0; // ver sección TUTORIAL más abajo
 // jugador (spawn) se define en la sección CIUDAD PROCEDURAL, junto al bar 0.
 
@@ -471,9 +477,16 @@ function actualizarPaso(dt){ if(!jugador.moviendo)return; jugador.t+=dt/PASO_MS;
 
 /* ---------- ECONOMÍA ---------- */
 const $=id=>document.getElementById(id);
-function porClic(b){ return b.base + b.ups[0].cant*b.ups[0].n; }
+/* Multiplicadores de la plantilla (empleados asignados): matriz cacheada, recalculada al
+   cambiar plantilla/asignaciones (recalcularMultsPersonal). Fórmula canónica en personal.js;
+   la MISMA matriz alimenta las cotas del servidor — cero duplicación. */
+let multsPersonal={};
+function recalcularMultsPersonal(){ multsPersonal=Personal.multiplicadoresDe(plantilla); }
+const factorPersonal=(b,idx)=>{ const i=b.base-1; return (multsPersonal[i]&&multsPersonal[i][idx])||1; };
+function porClic(b){ return (b.base + b.ups[0].cant*b.ups[0].n)*factorPersonal(b,0); }
 function pasivoBar(b){ if(!b.abierto)return 0; let s=0;
-  for(const u of b.ups){ if(u.tipo==='pasivo') s+=u.cant*u.n; else if(u.tipo==='auto') s+=u.n*u.cant*porClic(b); }
+  b.ups.forEach((u,idx)=>{ if(u.tipo==='pasivo') s+=u.cant*u.n*factorPersonal(b,idx);
+    else if(u.tipo==='auto') s+=u.n*u.cant*porClic(b)*factorPersonal(b,idx); });
   return s; }
 function ingresosPorSeg(){ let s=0; for(const id in bares) s+=pasivoBar(bares[id]); return s; }
 const costeActual=u=> Math.floor(u.coste*Math.pow(u.mult,u.n));
@@ -1167,6 +1180,7 @@ function serializarEstado(){ return { v:4, ts:Date.now(), dinero, gemas, estrell
   // EDITOR está abierto, mapaActual es la copia de trabajo AÚN SIN VALIDAR: el autoguardado
   // de 45s debe persistir el último mapa bueno (el original), nunca la copia a medias.
   mapa: (modoEditor&&mapaOriginalEditor)?mapaOriginalEditor:mapaActual,
+  plantilla, exPlantilla, // empleados: el servidor sanea (existencia suya, asignación nuestra)
   bares: DEF_BARES.map(b=>({ ab:b.abierto, tema:b.tema, nom:b.nombre, n:b.ups.map(u=>u.n) })) }; }
 function aplicarEstado(s){ if(!s||s.v!==4) return false;
   dinero=s.dinero||0; gemas=s.gemas||0; estrellas=s.estrellas||0; boostHasta=s.boostHasta||0;
@@ -1175,6 +1189,9 @@ function aplicarEstado(s){ if(!s||s.v!==4) return false;
   temasPropios.clear(); (s.temas||[0]).forEach(i=>temasPropios.add(i));
   misiones=s.misiones||null; tutorialHecho=!!s.tutorialHecho;
   if(s.pase) paseCliente=s.pase; // espejo del pase (la autoridad es el servidor; aquí solo se pinta)
+  Personal.migrarPlantilla(s);   // partidas de antes de los empleados: camareros→plantilla (canónico)
+  plantilla=Array.isArray(s.plantilla)?s.plantilla:[]; exPlantilla=Array.isArray(s.exPlantilla)?s.exPlantilla:[];
+  recalcularMultsPersonal();
   (s.bares||[]).forEach((bs,i)=>{ const b=DEF_BARES[i]; if(!b)return; b.abierto=!!bs.ab; b.tema=bs.tema||0;
     if(bs.nom) b.nombre=bs.nom; (bs.n||[]).forEach((n,ui)=>{ if(b.ups[ui]) b.ups[ui].n=n; }); });
   // MIGRACIÓN SIN PÉRDIDA: partidas de antes de los mapas personalizados no traen s.mapa (o
@@ -1461,6 +1478,66 @@ function dibujarEditorOverlay(cx,cy){
     ctx.strokeRect(gx*TILE-cx+1,gy*TILE-cy+1,gw*TILE-2,gh*TILE-2); }
   else { ctx.strokeStyle='rgba(232,184,75,.9)'; ctx.lineWidth=2; ctx.strokeRect(hx+1,hy+1,TILE-2,TILE-2); }
 }
+
+/* ---------- PERSONAL (empleados) ----------
+   La VERDAD (existencia, coste, bolsa) es del servidor (/personal/*); aquí se pinta, se asigna
+   (preferencia del cliente) y se despide con lápida. Ver ARQUITECTURA-PERSONAL.md. */
+function textoRasgo(f){ const F=Economia.FUENTES;
+  let t=`+${f.rasgo.pct}% ${F[f.rasgo.fuenteIdx].ic} ${F[f.rasgo.fuenteIdx].nom}`;
+  if(f.contra) t+=` · −${f.contra.pct}% ${F[f.contra.fuenteIdx].ic}`;
+  return t; }
+function nombreEmpleado(f){ return `${f.nombre} "${(L.personal.apodos[f.apodoId]||f.apodoId)}"`; }
+function pintarRetratosPendientes(){ document.querySelectorAll('canvas.retrato[data-cara]').forEach(c=>{
+  const g=c.getContext('2d'); g.imageSmoothingEnabled=false;
+  Efectos.dibujarRetrato(g,0,0,Number(c.dataset.cara),c.width); c.removeAttribute('data-cara'); }); }
+const filaEmpleadoHtml=(emp,f,extra)=>`<div class="fila"><canvas class="retrato" width="32" height="32" data-cara="${f.cara}"></canvas>
+  <span class="txt"><b>${nombreEmpleado(f)}</b> <span style="color:var(--texto-atenuado)">${L.personal.rareza[f.rareza]} · nv.${Personal.nivelDe(emp||{fichadoEn:Date.now()})}</span><br>${textoRasgo(f)}</span>${extra}</div>`;
+
+function abrirPersonal(){ if(escena!=='bar')return; modalActivo=abrirPersonal;
+  const i=bares[barActual].base-1;
+  const deAqui=plantilla.filter(e=>e.asignadoA===i), resto=plantilla.filter(e=>e.asignadoA!==i);
+  const huecos=Personal.huecosDeBar({ab:true,n:DEF_BARES[i].ups.map(u=>u.n)});
+  let h=`<div class="info">${L.personal.info(deAqui.length,huecos)}</div>`;
+  const fila=(emp,esDeAqui)=>{ const f=Personal.fichaDe(emp.id); if(!f) return '';
+    const botones=(esDeAqui
+      ? `<button class="mini" onclick="asignarEmpleado('${emp.id}',null)">${L.personal.alBanquillo}</button>`
+      : (deAqui.length<huecos?`<button class="mini btnGema" onclick="asignarEmpleado('${emp.id}',${i})">${L.personal.aqui}</button>`:''))
+      +`<button class="mini" onclick="despedirEmpleado('${emp.id}')">🗑️</button>`;
+    return filaEmpleadoHtml(emp,f,botones); };
+  h+=`<div class="seccion">${L.personal.enEsteBar}</div>`+(deAqui.map(e=>fila(e,true)).join('')||`<div class="info">${L.personal.nadie}</div>`);
+  if(resto.length) h+=`<div class="seccion">${L.personal.resto}</div>`+resto.map(e=>fila(e,false)).join('');
+  h+=`<div class="acciones" style="margin-top:var(--sp-2)"><button onclick="abrirCandidatos()">${L.personal.verCandidatos}</button></div>`;
+  abrirModal(L.personal.titulo,h); pintarRetratosPendientes(); }
+
+function asignarEmpleado(id,barIdx){ const e=plantilla.find(x=>x.id===id); if(!e)return;
+  e.asignadoA=barIdx; e.asignadoTs=Date.now(); recalcularMultsPersonal(); guardarNube(); abrirPersonal(); }
+function despedirEmpleado(id){ const e=plantilla.find(x=>x.id===id); if(!e)return;
+  const f=Personal.fichaDe(id);
+  if(!confirm(L.personal.confirmarDespido(f?nombreEmpleado(f):id)))return; // sin reembolso: decisión con peso
+  plantilla=plantilla.filter(x=>x.id!==id); if(!exPlantilla.includes(id)) exPlantilla.push(id);
+  recalcularMultsPersonal(); guardarNube(); abrirPersonal(); }
+
+async function abrirCandidatos(){ modalActivo=abrirCandidatos;
+  abrirModal(L.personal.candidatosTitulo,`<div class="info">${L.ranking.cargando}</div>`);
+  let candidatos=null, conLegendario=false;
+  try{ const r=await api('GET','/personal/bolsa'); candidatos=r.candidatos; conLegendario=r.conLegendario; }
+  catch{ candidatos=Personal.bolsaDelDia(); } // offline: la bolsa se deriva igual (fichar sí exige red)
+  const tierMax=DEF_BARES.reduce((t,b,i)=>b.abierto?i+1:t,0);
+  let h=`<div class="info">${L.personal.candidatosInfo}</div>`;
+  candidatos.forEach((c,idx)=>{ const coste=Personal.costeFichaje(c,tierMax);
+    const puedo=dinero>=coste && plantilla.length+1<=Personal.huecosTotales(DEF_BARES.map(b=>({ab:b.abierto,n:b.ups.map(u=>u.n)})));
+    const yaFichado=plantilla.some(e=>e.id===c.id)||exPlantilla.includes(c.id);
+    h+=filaEmpleadoHtml(null,c, yaFichado?`<button disabled>${L.personal.fichado}</button>`
+      :`<button class="btnEst" onclick="ficharCandidato(${idx})" ${puedo?'':'disabled'}>${fmt(coste)} €</button>`); });
+  abrirModal(L.personal.candidatosTitulo,h); pintarRetratosPendientes(); }
+
+async function ficharCandidato(idx){
+  try{ const r=await api('POST','/personal/fichar',{idx});
+    if(r.state){ aplicarEstado(r.state); registrarProgresoFichaje(); } }
+  catch(e){ /* sin red o sin dinero/hueco: el modal se repinta con la verdad */ }
+  abrirCandidatos(); }
+function registrarProgresoFichaje(){ if(misiones&&misiones.progresoDiario)
+  misiones.progresoDiario.fichajesHoy=(misiones.progresoDiario.fichajesHoy||0)+0; } // el servidor ya lo contó; el espejo llega en r.state
 
 /* ---------- PWA (instalación + service worker) ----------
    - El SW solo se registra bajo http/https: abrir el HTML con doble clic (file://) sigue
