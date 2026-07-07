@@ -4,6 +4,8 @@ import { acotarTotalGanado, progresoPlausible } from '../lib/economySim.js';
 import { leerModoAutoridad } from '../lib/autoridad.js';
 import { leerEventos, factorIngresosEnVentana } from '../lib/eventos.js';
 import { fusionarEstados } from '../lib/mergeEstado.js';
+import '../../web/personal.js'; // requiere Economia (la carga economySim.js, importado arriba)
+const Personal = globalThis.Personal;
 
 export function saveRouter(queries, config) {
   const r = Router();
@@ -54,8 +56,16 @@ export function saveRouter(queries, config) {
         multEvento = factorIngresosEnVentana(eventos, Date.now() - dt * 1000, Date.now());
       } catch { /* sin eventos → ×1 */ }
 
+      // Plantilla AUTORIZADA (la del guardado del servidor, migrada si es antigua): sus
+      // multiplicadores entran en las cotas — un jugador legítimo con empleados no se recorta,
+      // y una plantilla falsificada del cliente NO puede inflar su propio techo.
+      let estadoAnterior = null;
+      if (guardadoPrevio) { try { estadoAnterior = JSON.parse(guardadoPrevio.state); } catch { estadoAnterior = null; } }
+      if (estadoAnterior) Personal.migrarPlantilla(estadoAnterior);
+      const multsPersonal = Personal.multiplicadoresDe(estadoAnterior?.plantilla);
+
       // Cota LEGACY (la de siempre, en TODOS los modos: quitarla sería una regresión).
-      const { total: totalEconomia, recortado } = acotarTotalGanado({ anterior, propuesto: total, state, dtSeg: dt, multEvento });
+      const { total: totalEconomia, recortado } = acotarTotalGanado({ anterior, propuesto: total, state, dtSeg: dt, multEvento, multsPersonal });
       const techoGenerico = anterior + config.maxSaveRate * dt;            // tope adicional opcional (config)
       total = Math.min(totalEconomia, Math.max(anterior, techoGenerico));
       if (!flag && (recortado || total < req.body.totalGanado)) flag = 'recortado_por_economia';
@@ -67,7 +77,7 @@ export function saveRouter(queries, config) {
       const modo = leerModoAutoridad(config);
       if (modo !== 'off' && !esPrimerGuardado) {
         const aumentoCliente = Math.max(0, (Number(req.body.totalGanado) || 0) - anterior);
-        const aumentoPlausible = progresoPlausible(state, dt, anterior, multEvento);
+        const aumentoPlausible = progresoPlausible(state, dt, anterior, multEvento, multsPersonal);
         if (aumentoCliente > aumentoPlausible) {
           const ratio = aumentoPlausible > 0 ? aumentoCliente / aumentoPlausible : 1e9;
           const aplicar = modo === 'enforce';
@@ -86,10 +96,23 @@ export function saveRouter(queries, config) {
       const name    = req.body.name    !== undefined ? limpiaTexto(req.body.name, 16) : undefined;
       const country = esPais(req.body.country) ? req.body.country : undefined;
 
-      let estadoAnterior = null;
-      if (guardadoPrevio) { try { estadoAnterior = JSON.parse(guardadoPrevio.state); } catch { estadoAnterior = null; } }
+      // PERSONAL (ARQUITECTURA-PERSONAL.md §5-6): la EXISTENCIA de empleados es propiedad del
+      // servidor (solo entra por /personal/fichar). Del cliente se aceptan ASIGNACIONES y
+      // despidos de ids ya autorizados; lo inventado se descarta en silencio (trato del pase).
+      // (estadoAnterior ya está parseado y migrado arriba, antes de las cotas.)
+      if (state && typeof state === 'object') {
+        const autorizados = new Set([...(estadoAnterior?.plantilla || []).map(e => e.id),
+                                     ...(estadoAnterior?.exPlantilla || [])]);
+        state.plantilla = [...Personal.sanearPlantilla(state.plantilla, autorizados).values()];
+        state.exPlantilla = (Array.isArray(state.exPlantilla) ? state.exPlantilla : [])
+          .filter(id => autorizados.has(id));
+      }
+
       const estadoFusionado = fusionarEstados(estadoAnterior, state);
-      if (estadoFusionado && typeof estadoFusionado === 'object') estadoFusionado.totalGanado = total;
+      if (estadoFusionado && typeof estadoFusionado === 'object') {
+        estadoFusionado.totalGanado = total;
+        Personal.migrarPlantilla(estadoFusionado); // primer guardado de una partida vieja
+      }
 
       let json; try { json = JSON.stringify(estadoFusionado); } catch { return { error: [400, 'state_no_serializable'] }; }
       if (json.length > 200_000) return { error: [413, 'state_demasiado_grande'] };
