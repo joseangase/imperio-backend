@@ -98,6 +98,12 @@
     border-radius:var(--r-control); padding:var(--sp-1) var(--sp-3); cursor:pointer;
     box-shadow:0 2px 0 var(--sh-oscuro); }
   #eventoBanner:active{ transform:translateY(2px); box-shadow:none; }
+  #visitaBanner{ width:min(480px,92vw); margin:var(--sp-1) auto 0; font-size:var(--t-texto);
+    background:#0f1a24; color:var(--crema); border:var(--b-control) solid var(--gema);
+    border-radius:var(--r-control); padding:var(--sp-1) var(--sp-2); text-align:center; line-height:1.7; }
+  #visitaBanner button{ font-family:inherit; font-size:var(--t-texto); margin:0 var(--sp-1);
+    background:#2a211a; color:var(--crema); border:var(--b-control) solid var(--borde);
+    border-radius:var(--r-chip); padding:2px 8px; cursor:pointer; }
   #puntaBanner{ width:min(480px,92vw); margin:var(--sp-1) auto 0; font-size:var(--t-texto);
     background:#2a1508; color:var(--crema); border:var(--b-control) solid #ff8844;
     border-radius:var(--r-control); padding:var(--sp-1) var(--sp-2); text-align:center; line-height:1.7; }
@@ -226,6 +232,7 @@
        oculto sin conexión o sin nada activo). Clic → pase de temporada. -->
   <button id="eventoBanner" style="display:none"></button>
   <div id="puntaBanner" style="display:none"></div>
+  <div id="visitaBanner" style="display:none"></div>
 
   <canvas id="lienzo" width="480" height="320"></canvas>
 
@@ -481,7 +488,7 @@ function intentarPaso(){ if(jugador.moviendo)return;
   jugador.dx=dx; jugador.dy=dy; jugador.tx=nx; jugador.ty=ny; avanzarTutorialSi(1); }
 function actualizarPaso(dt){ if(!jugador.moviendo)return; jugador.t+=dt/PASO_MS;
   if(jugador.t>=1){ jugador.t=1; jugador.moviendo=false; jugador.px=jugador.tx*TILE; jugador.py=jugador.ty*TILE;
-    const cod=mapa[jugador.ty][jugador.tx]; if(esPuerta(cod)) entrarBar(cod);
+    const cod=mapa[jugador.ty][jugador.tx]; if(esPuerta(cod)&&!modoVisita) entrarBar(cod); // visita: puertas inertes
   } else { jugador.px=jugador.ox+jugador.dx*TILE*jugador.t; jugador.py=jugador.oy+jugador.dy*TILE*jugador.t; } }
 
 /* ---------- ECONOMÍA ---------- */
@@ -986,6 +993,10 @@ async function seccionClanHtml(){
         <div style="display:flex;gap:var(--sp-2)"><input id="clanAporte" class="txtin" type="number" min="1" step="1" placeholder="€" style="flex:1">
           <button class="mini btnGema" onclick="aportarClanUI()">${L.clan.aportar}</button></div>
       </div>`;
+    try{ const mi=await api('GET','/clans/miembros');
+      h+=`<div class="seccion">${L.visita.companeros}</div>`+mi.miembros.filter(x=>!x.soyYo).map(x=>
+        `<div class="fila"><span class="txt">${x.nombre} <span style="color:var(--texto-atenuado)">❤️ ${x.likes}</span></span>
+         <button onclick="entrarVisita('${x.playerId}')">🏙️ ${L.visita.visitar}</button></div>`).join(''); }catch{}
     if(m.recompensaSemanalDisponible)
       h+=`<div class="fila"><span class="txt">${L.clan.recompensa(m.gemasRecompensaSemanal)}</span><button class="btnEst" onclick="reclamarSemanalClanUI()">${L.clan.reclamar}</button></div>`;
     try{ const rk=await api('GET','/clans-leaderboard?periodo=temporada&limit=5');
@@ -1280,7 +1291,7 @@ function marcarPendiente(payload){ lsSet(CLAVE_PENDIENTE, JSON.stringify(payload
 function limpiarPendiente(){ try{ localStorage.removeItem(CLAVE_PENDIENTE); }catch{} }
 function guardadoPendiente(){ const c=lsGet(CLAVE_PENDIENTE); if(!c) return null; try{ return JSON.parse(c); }catch{ return null; } }
 
-function guardarNube(){ lsSet('imperio_estado', JSON.stringify(serializarEstado()));   // caché local siempre
+function guardarNube(){ if(modoVisita) return; // jamás serializar la ciudad ajena lsSet('imperio_estado', JSON.stringify(serializarEstado()));   // caché local siempre
   if(!token) return;
   const payload = { state:serializarEstado(), totalGanado, country:miPais() };
   marcarPendiente(payload); // se da por pendiente hasta que el servidor confirme
@@ -1420,7 +1431,7 @@ function pintarBarraEditor(){
   boton('↩️',deshacerEditor,L.editor.deshacer); boton('↪️',rehacerEditor,L.editor.rehacer);
   boton('💾',guardarEditor,L.editor.guardar); boton('✖',()=>salirEditor(),L.editor.salir);
 }
-function abrirEditor(){ if(escena!=='mundo'||modoEditor) return;
+function abrirEditor(){ if(escena!=='mundo'||modoEditor||modoVisita) return;
   modoEditor=true; mapaOriginalEditor=mapaActual;
   mapaEdicion=JSON.parse(JSON.stringify(mapaActual));
   pilaUndo=[]; pilaRedo=[]; barEnMano=null; herramienta='asfalto'; tileHover=null;
@@ -1700,6 +1711,37 @@ function mostrarToastReceta(receta, coleccion){
   if(coleccion) setTimeout(()=>abrirRecetario(), 800);          // celebración: abre el libro
 }
 
+/* ---------- MODO VISITA (solo lectura — ARQUITECTURA-VISITAS.md) ----------
+   Mientras dura: economía y autoguardado PAUSADOS (jamás se serializa la ciudad ajena),
+   sin editor, puertas inertes. La vida (peatones, día/noche, humo) sigue. */
+let modoVisita=false, visitaSnapshot=null, visitaId=null, visitaDatos=null;
+async function entrarVisita(playerId){
+  if(modoVisita||escena!=='bar'&&escena!=='mundo') return;
+  try{ const v=await api('GET','/visita/'+playerId);
+    if(escena==='bar') salirBar();
+    cerrarModal();
+    visitaSnapshot={ mapa:mapaActual, bares:DEF_BARES.map(b=>({ab:b.abierto,tema:b.tema,nom:b.nombre})) };
+    modoVisita=true; visitaId=playerId; visitaDatos=v;
+    v.bares.forEach((bv,i)=>{ const b=DEF_BARES[i]; if(!b)return; b.abierto=!!bv.ab; b.tema=bv.tema||0; if(bv.nom)b.nombre=bv.nom; });
+    recargarCiudad(v.mapa&&CiudadModelo.validarMapa(v.mapa).ok?v.mapa:CiudadModelo.crearMapaPorDefecto());
+    pintarBannerVisita();
+  }catch(e){}
+}
+function pintarBannerVisita(){ const el=$('visitaBanner'); if(!modoVisita){el.style.display='none';return;}
+  el.innerHTML=`${L.visita.visitando(visitaDatos.nombre)} <span style="color:var(--texto-atenuado)">❤️ ${visitaDatos.likes}</span>
+    <button onclick="darLike()" ${visitaDatos.yaMeGusta?'disabled':''}>${visitaDatos.yaMeGusta?L.visita.yaTeGusta:'❤️ '+L.visita.meGusta}</button>
+    <button onclick="darPropina()" ${visitaDatos.yaPropinaHoy?'disabled':''}>${visitaDatos.yaPropinaHoy?L.visita.yaPropina:'🍺 '+L.visita.propina}</button>
+    <button onclick="salirVisita()">↩ ${L.visita.volver}</button>`;
+  el.style.display=''; }
+async function darLike(){ try{ const r=await api('POST','/visita/'+visitaId+'/like');
+  visitaDatos.yaMeGusta=true; visitaDatos.likes=r.likes; pintarBannerVisita(); }catch{} }
+async function darPropina(){ try{ const r=await api('POST','/visita/'+visitaId+'/propina');
+  visitaDatos.yaPropinaHoy=true; if(r.state) gemas=Math.max(0,Number(r.state.gemas)||0); pintarBannerVisita(); }catch{ visitaDatos.yaPropinaHoy=true; pintarBannerVisita(); } }
+function salirVisita(){ if(!modoVisita)return;
+  modoVisita=false; $('visitaBanner').style.display='none';
+  visitaSnapshot.bares.forEach((bv,i)=>{ const b=DEF_BARES[i]; b.abierto=bv.ab; b.tema=bv.tema; b.nombre=bv.nom; });
+  recargarCiudad(visitaSnapshot.mapa); visitaSnapshot=null; visitaId=null; visitaDatos=null; }
+
 /* ---------- PWA (instalación + service worker) ----------
    - El SW solo se registra bajo http/https: abrir el HTML con doble clic (file://) sigue
      funcionando exactamente igual que siempre, sin SW ni caché.
@@ -1717,8 +1759,8 @@ if(location.protocol.startsWith('http') && 'serviceWorker' in navigator)
 
 /* ---------- BUCLE ---------- */
 let ultimo=performance.now();
-function bucle(ahora){ const dt=Math.min(ahora-ultimo,50); ultimo=ahora; tickEconomia(dt);
-  refrescarPunta(); chequearRecetas();
+function bucle(ahora){ const dt=Math.min(ahora-ultimo,50); ultimo=ahora;
+  if(!modoVisita){ tickEconomia(dt); refrescarPunta(); chequearRecetas(); } // visita: economía pausada
   reloj+=dt*cicloVelocidad;
   if(escena==='mundo'){
     if(modoEditor){ moverCamaraEditor(dt); if(cacheSucia){ construirCacheCiudad(); cacheSucia=false; } }

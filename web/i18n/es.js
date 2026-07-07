@@ -114,6 +114,16 @@ window.IDIOMAS.es = {
     crear: 'Crear',
     unirse: 'Unirse',
   },
+  visita: {
+    companeros: '👥 Compañeros de clan',
+    visitar: 'Visitar',
+    visitando: (nom) => `🏙️ Visitando la ciudad de ${nom}`,
+    meGusta: 'Me gusta',
+    yaTeGusta: '❤️ Te gusta',
+    propina: 'Propina (2💎 para ambos)',
+    yaPropina: '🍺 Propina dada hoy',
+    volver: 'Volver a mi ciudad',
+  },
   recetario: {
     titulo: '📖 Recetario',
     intro: 'Cócteles y tapas que se descubren jugando. Cada receta da +2% al bar de su temática; la colección completa, +3% global y 10 💎.',

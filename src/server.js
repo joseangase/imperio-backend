@@ -17,6 +17,7 @@ import { paseRouter } from './routes/pase.js';
 import { personalRouter } from './routes/personal.js';
 import { pedidosRouter } from './routes/pedidos.js';
 import { recetarioRouter } from './routes/recetario.js';
+import { visitasRouter } from './routes/visitas.js';
 
 // createApp recibe la BD (para inyectar una de test) y opciones: { mailer } (transporte de email,
 // por defecto el de consola que NO envía) y { config } (overrides puntuales, p. ej. límites de
@@ -49,6 +50,7 @@ export function createApp(db, opciones = {}) {
   app.use('/api', accountsRouter(queries, mailer));
   app.use('/api', saveRouter(queries, config));
   app.use('/api', leaderboardRouter(queries));
+  app.use('/api', visitasRouter(queries));  // ANTES de clans: /clans/miembros no debe caer en /clans/:id
   app.use('/api', clansRouter(queries, config));
   app.use('/api', missionsRouter(queries, config));
   app.use('/api', remoteConfigRouter(config.configRemotaFile)); // pública, sin auth: solo flags/balance
