@@ -278,10 +278,22 @@ en local.
   real en `POST /api/pase/premium`. Pruebas en `test/eventos.mjs` (dentro de `npm run smoke`).
   La plantilla de `config/eventos.json` se entrega CADUCADA: lanzar = editar fechas.
 
+- **CLANES VIVOS (rama `feature/clanes`, 2026-07-07)** — diseño en `ARQUITECTURA-CLANES.md`,
+  pruebas y activación del muro en `HANDOFF-CLANES.md`. Objetivo cooperativo semanal (bote:
+  meta 2500×miembros×liga; aportar GASTA `state.dinero`, jamás `totalGanado` → ranking
+  individual intocable), todo verificado en servidor dentro de transacciones BEGIN IMMEDIATE
+  (aportes concurrentes probados exactos). Anti-abuso: tope semanal 5000+10% del total
+  AUTORITATIVO. Ligas Bronce→Diamante con temporada mensual, liquidación perezosa con mutex
+  (sin cron), historial, y recompensas (siempre gemas) con anti-duplicado por PK. Ranking de
+  clanes por temporada (`?periodo=temporada`) además del acumulado. Muro del clan con filtro
+  básico (`src/lib/filtroTexto.js`, también filtra nombres de clan) y reportes con auto-oculto:
+  **APAGADO tras `flags.muroClanActivo=false`** — activarlo y la política de moderación son
+  DECISIÓN DEL DUEÑO. UI en el modal de Ranking (sección "🍻 Mi clan").
+
 ## Próximas tareas (por prioridad)
 1. El dueño: push a GitHub y revisar/fusionar la cadena de ramas EN ORDEN:
    `feature/publicacion` → `feature/ciudad-editable` → `feature/backend-autoritativo` →
-   `feature/eventos-temporadas` (cada una construye sobre la anterior; handoffs respectivos).
+   `feature/eventos-temporadas` → `feature/clanes` (cada una construye sobre la anterior).
 2. El dueño: revisar discrepancias de la autoridad económica (`npm run metricas`) y decidir el
    paso de `shadow` a `enforce` (HANDOFF-BACKEND.md).
 3. Retomar el tutorial de onboarding cuando la estética del juego esté decidida.

@@ -21,6 +21,10 @@ const DEFECTOS = {
     // (no el juego). En caliente: cambiarla aquí aplica al siguiente guardado. Ver
     // ARQUITECTURA-BACKEND.md §3 — el paso a 'enforce' lo decide el dueño.
     autoridadEconomia: 'shadow',
+    // Muro del clan (chat): APAGADO hasta que el dueño fije su política de moderación y lo
+    // active editando config/remota.json (ARQUITECTURA-CLANES.md §5). Con false, los endpoints
+    // /clans/muro* devuelven 403.
+    muroClanActivo: false,
   },
   balance: {
     boostMult: 2,              // multiplicador del boost por anuncio (economySim: MULT_BOOST_MAX)
