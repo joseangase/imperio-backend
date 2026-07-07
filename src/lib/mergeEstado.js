@@ -111,6 +111,9 @@ function fusionarBares(a, b, elegirPreferencia) {
 // NOTA: la EXISTENCIA legítima la garantiza /save ANTES de llegar aquí (sanearPlantilla:
 // solo ids ya autorizados por los endpoints de fichaje); esto solo fusiona dos copias legales.
 function fusionarPlantilla(a, b, exA, exB) {
+  // Si NINGÚN lado conoce el sistema de personal (partida vieja en ambos), no materializar los
+  // campos: su ausencia es la señal de "sin migrar" que dispara migrarPlantilla tras la fusión.
+  if (a === undefined && b === undefined && exA === undefined && exB === undefined) return {};
   const lapidas = new Set(unionArr(exA, exB));
   const porId = new Map();
   for (const emp of [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])]) {

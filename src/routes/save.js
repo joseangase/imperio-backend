@@ -100,7 +100,10 @@ export function saveRouter(queries, config) {
       // servidor (solo entra por /personal/fichar). Del cliente se aceptan ASIGNACIONES y
       // despidos de ids ya autorizados; lo inventado se descarta en silencio (trato del pase).
       // (estadoAnterior ya está parseado y migrado arriba, antes de las cotas.)
-      if (state && typeof state === 'object') {
+      // (solo si ALGUIEN conoce ya el sistema: materializar plantilla:[] en un state que no la
+      // traía marcaría la partida como "ya migrada" y la migración post-fusión nunca correría)
+      if (state && typeof state === 'object' &&
+          (state.plantilla !== undefined || state.exPlantilla !== undefined || estadoAnterior?.plantilla !== undefined)) {
         const autorizados = new Set([...(estadoAnterior?.plantilla || []).map(e => e.id),
                                      ...(estadoAnterior?.exPlantilla || [])]);
         state.plantilla = [...Personal.sanearPlantilla(state.plantilla, autorizados).values()];
