@@ -79,11 +79,57 @@ export function migrate(db) {
       n    INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (dia, tipo)
     );
+    -- Clanes vivos (ARQUITECTURA-CLANES.md): aporte acumulado por jugador/semana al bote.
+    CREATE TABLE IF NOT EXISTS clan_aportes (
+      clan_id   TEXT NOT NULL,
+      semana    TEXT NOT NULL,
+      player_id TEXT NOT NULL,
+      cantidad  REAL NOT NULL DEFAULT 0,
+      recompensa_reclamada INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (clan_id, semana, player_id)
+    );
+    -- Bono semanal por cumplir la meta: una sola vez por clan y semana (mutex por PK).
+    CREATE TABLE IF NOT EXISTS clan_bonos_semana (
+      clan_id TEXT NOT NULL, semana TEXT NOT NULL, PRIMARY KEY (clan_id, semana)
+    );
+    -- Foto del cierre de cada temporada de liga (por clan) + mutex de liquidación + reclamos.
+    CREATE TABLE IF NOT EXISTS ligas_historial (
+      temporada TEXT NOT NULL, clan_id TEXT NOT NULL,
+      liga INTEGER NOT NULL, puntos REAL NOT NULL, posicion INTEGER NOT NULL,
+      resultado TEXT NOT NULL,
+      PRIMARY KEY (temporada, clan_id)
+    );
+    CREATE TABLE IF NOT EXISTS temporadas_liga (
+      temporada TEXT PRIMARY KEY, liquidada_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS liga_recompensas (
+      temporada TEXT NOT NULL, player_id TEXT NOT NULL, PRIMARY KEY (temporada, player_id)
+    );
+    -- Muro del clan: construido pero APAGADO por flag (flags.muroClanActivo, defecto false).
+    CREATE TABLE IF NOT EXISTS clan_muro (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      clan_id TEXT NOT NULL, player_id TEXT NOT NULL,
+      texto TEXT NOT NULL, created_at INTEGER NOT NULL,
+      reportes INTEGER NOT NULL DEFAULT 0, oculto INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS muro_reportes (
+      mensaje_id INTEGER NOT NULL, player_id TEXT NOT NULL, PRIMARY KEY (mensaje_id, player_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_muro_clan ON clan_muro(clan_id, created_at DESC);
   `);
   // Migración suave para BDs ya existentes creadas antes de añadir password_hash.
   const cols = db.prepare("PRAGMA table_info(players)").all();
   if (!cols.some((c) => c.name === 'password_hash')) {
     db.exec('ALTER TABLE players ADD COLUMN password_hash TEXT');
+  }
+  // Migración suave de clanes → ligas (ARQUITECTURA-CLANES.md): clanes de antes entran en
+  // Bronce con 0 puntos y se incorporan a la temporada vigente en su primer toque (ver
+  // liquidarTemporadaSiToca en src/lib/clanes.js). Nada se pierde.
+  const colsClans = db.prepare("PRAGMA table_info(clans)").all();
+  if (!colsClans.some((c) => c.name === 'liga')) {
+    db.exec("ALTER TABLE clans ADD COLUMN liga INTEGER NOT NULL DEFAULT 1");
+    db.exec("ALTER TABLE clans ADD COLUMN puntos_temporada REAL NOT NULL DEFAULT 0");
+    db.exec("ALTER TABLE clans ADD COLUMN temporada TEXT");
   }
   // Backfill: cuentas de antes de esta migración solo tenían token en players.token.
   db.exec(`INSERT OR IGNORE INTO tokens (token, player_id, created_at)
@@ -155,6 +201,68 @@ export const q = (db) => ({
     SELECT c.id, c.name, c.tag, COUNT(p.id) AS miembros, COALESCE(SUM(p.total_ganado),0) AS total
     FROM clans c LEFT JOIN players p ON p.clan_id = c.id
     GROUP BY c.id ORDER BY total DESC LIMIT ?`).all(limit),
+
+  // ---- Clanes vivos: aportes, ligas y temporada (ARQUITECTURA-CLANES.md) ----
+  clanMiembrosN: (clanId) => db.prepare('SELECT COUNT(*) AS n FROM players WHERE clan_id=?').get(clanId).n,
+  aporteDe: (clanId, semana, playerId) =>
+    db.prepare('SELECT * FROM clan_aportes WHERE clan_id=? AND semana=? AND player_id=?').get(clanId, semana, playerId),
+  sumarAporte(clanId, semana, playerId, cantidad) {
+    db.prepare(`INSERT INTO clan_aportes (clan_id,semana,player_id,cantidad) VALUES (?,?,?,?)
+                ON CONFLICT(clan_id,semana,player_id) DO UPDATE SET cantidad = cantidad + excluded.cantidad`)
+      .run(clanId, semana, playerId, cantidad);
+    db.prepare('UPDATE clans SET puntos_temporada = puntos_temporada + ? WHERE id=?').run(cantidad, clanId);
+  },
+  progresoSemana: (clanId, semana) =>
+    db.prepare('SELECT COALESCE(SUM(cantidad),0) AS s FROM clan_aportes WHERE clan_id=? AND semana=?').get(clanId, semana).s,
+  marcarRecompensaSemanal: (clanId, semana, playerId) =>
+    db.prepare('UPDATE clan_aportes SET recompensa_reclamada=1 WHERE clan_id=? AND semana=? AND player_id=?')
+      .run(clanId, semana, playerId),
+  // Bono de meta cumplida: INSERT OR IGNORE como mutex → solo la primera vez devuelve cambio.
+  intentarBonoSemanal(clanId, semana, bono) {
+    const r = db.prepare('INSERT OR IGNORE INTO clan_bonos_semana (clan_id,semana) VALUES (?,?)').run(clanId, semana);
+    if (r.changes > 0) db.prepare('UPDATE clans SET puntos_temporada = puntos_temporada + ? WHERE id=?').run(bono, clanId);
+    return r.changes > 0;
+  },
+  clanesDeTemporadaDistinta: (temporada) =>
+    db.prepare('SELECT * FROM clans WHERE temporada IS NULL OR temporada != ?').all(temporada),
+  fijarTemporadaClan: (clanId, temporada, liga) =>
+    db.prepare('UPDATE clans SET temporada=?, liga=?, puntos_temporada=0 WHERE id=?').run(temporada, liga, clanId),
+  // Mutex de liquidación: solo la petición que consigue insertar la temporada liquida.
+  intentarLiquidarTemporada: (temporada) =>
+    db.prepare('INSERT OR IGNORE INTO temporadas_liga (temporada, liquidada_at) VALUES (?,?)').run(temporada, Date.now()).changes > 0,
+  escribirHistorialLiga: (temporada, clanId, liga, puntos, posicion, resultado) =>
+    db.prepare(`INSERT OR REPLACE INTO ligas_historial (temporada,clan_id,liga,puntos,posicion,resultado)
+                VALUES (?,?,?,?,?,?)`).run(temporada, clanId, liga, puntos, posicion, resultado),
+  historialLigaDe: (temporada, clanId) =>
+    db.prepare('SELECT * FROM ligas_historial WHERE temporada=? AND clan_id=?').get(temporada, clanId),
+  intentarReclamoTemporada: (temporada, playerId) =>
+    db.prepare('INSERT OR IGNORE INTO liga_recompensas (temporada,player_id) VALUES (?,?)').run(temporada, playerId).changes > 0,
+  clanLeaderboardTemporada: (temporada, liga, limit) => db.prepare(`
+    SELECT c.id, c.name, c.tag, c.liga, c.puntos_temporada AS puntos, COUNT(p.id) AS miembros
+    FROM clans c LEFT JOIN players p ON p.clan_id = c.id
+    WHERE c.temporada = ? ${liga ? 'AND c.liga = ?' : ''}
+    GROUP BY c.id ORDER BY c.puntos_temporada DESC, c.name ASC LIMIT ?`)
+    .all(...(liga ? [temporada, liga, limit] : [temporada, limit])),
+
+  // ---- Muro del clan (APAGADO por flag; ver routes/clans.js) ----
+  muroPublicar: (clanId, playerId, texto) =>
+    db.prepare('INSERT INTO clan_muro (clan_id,player_id,texto,created_at) VALUES (?,?,?,?)')
+      .run(clanId, playerId, texto, Date.now()),
+  muroUltimoDe: (clanId, playerId) =>
+    db.prepare('SELECT created_at FROM clan_muro WHERE clan_id=? AND player_id=? ORDER BY created_at DESC LIMIT 1').get(clanId, playerId),
+  muroMensajes: (clanId, limit) => db.prepare(`
+    SELECT m.id, m.texto, m.created_at, m.reportes, p.name AS autor
+    FROM clan_muro m LEFT JOIN players p ON p.id = m.player_id
+    WHERE m.clan_id=? AND m.oculto=0 ORDER BY m.created_at DESC LIMIT ?`).all(clanId, limit),
+  muroMensaje: (id) => db.prepare('SELECT * FROM clan_muro WHERE id=?').get(id),
+  muroReportar(mensajeId, playerId, umbral) {
+    const r = db.prepare('INSERT OR IGNORE INTO muro_reportes (mensaje_id,player_id) VALUES (?,?)').run(mensajeId, playerId);
+    if (r.changes === 0) return { nuevo: false };
+    db.prepare('UPDATE clan_muro SET reportes = reportes + 1 WHERE id=?').run(mensajeId);
+    const m = db.prepare('SELECT reportes FROM clan_muro WHERE id=?').get(mensajeId);
+    if (m && m.reportes >= umbral) db.prepare('UPDATE clan_muro SET oculto=1 WHERE id=?').run(mensajeId);
+    return { nuevo: true, reportes: m ? m.reportes : 1 };
+  },
 
   // ---- Autoridad económica: registro de discrepancias (ver ARQUITECTURA-BACKEND.md §3) ----
   registrarDiscrepancia({ playerId, dtSeg, aumentoCliente, aumentoPlausible, ratio, modo, aplicado }) {

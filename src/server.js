@@ -38,7 +38,7 @@ export function createApp(db, opciones = {}) {
   app.use('/api', accountsRouter(queries, mailer));
   app.use('/api', saveRouter(queries, config));
   app.use('/api', leaderboardRouter(queries));
-  app.use('/api', clansRouter(queries));
+  app.use('/api', clansRouter(queries, config));
   app.use('/api', missionsRouter(queries, config));
   app.use('/api', remoteConfigRouter(config.configRemotaFile)); // pública, sin auth: solo flags/balance
   app.use('/api', eventosRouter(config.eventosFile));           // live-ops: eventos/temporada (pública)
