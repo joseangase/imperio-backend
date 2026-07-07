@@ -23,6 +23,7 @@ const BLOQUES = [
   ['puntas.mjs',       'horas punta: determinismo, reclamo/replay/ventana, cota sin falsos positivos'],
   ['recetario.mjs',    'recetario: catálogo, techo de bonus, descubrimiento verificado, server-owned, colecciones'],
   ['visitas.mjs',      'visitas de clan: anti-fuga de la proyección, autorización, propinas, likes'],
+  ['sonido.mjs',       'audio/juice: fusión ts de las preferencias + tolerancia del registro central'],
   ['sistema.mjs',      'recorrido END-TO-END de todo junto: registro→2 dispositivos→misión→evento→pase→clan→ranking→editar ciudad→reabrir'],
   ['seguridad.mjs',    'secretos hardcodeados + npm audit (producción)'],
 ];

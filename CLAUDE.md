@@ -349,6 +349,14 @@ en local.
   totalGanado) con PK+tope+transacción, me-gusta persistente sin ranking de ciudades, y modo
   visita con economía/guardado pausados. Ver ARQUITECTURA-VISITAS.md y HANDOFF-VISITAS.md.
 
+- **SONIDO/JUICE (rama `feature/sonido-juice`, 2026-07-07)** — vida sensorial por síntesis:
+  web/audio.js (motor Web Audio, 13 sonidos de la misma familia, cero archivos, opt-in tras el
+  primer gesto, ambiente de bar OFF por defecto), Juice en efectos.js (números flotantes,
+  partículas, confeti con tope+cola sobre un overlay z-index 900), y web/juice-registro.js (mapa
+  ÚNICO evento→sonido+visual, tolerante a desconocidos). Ajustes en la Tienda (efectos/ambiente/
+  volumen) persistentes en localStorage + state.ajustes (opcional, ts-merge). Ver
+  ARQUITECTURA-SONIDO.md y HANDOFF-SONIDO.md.
+
 ## Próximas tareas (por prioridad)
 1. El dueño: revisar la rama `integracion` — AHORA CON LAS 11 FEATURES (2ª ronda del
    2026-07-07: personal, talentos, horas-punta, recetario y visitas fusionadas encima, cero
