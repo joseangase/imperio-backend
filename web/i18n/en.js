@@ -115,6 +115,12 @@ window.IDIOMAS.en = {
     crear: 'Create',
     unirse: 'Join',
   },
+  punta: {
+    banner: (nom, t) => `🔥 Rush hour at ${nom}! ×2 · ${t}`,
+    pedidoSirve: (n, o) => `Special order: serve ${n}/${o} there`,
+    pedidoGana: (n, o) => `Special order: earn ${n}/${o}€ there`,
+    pedidoHecho: '✔ Order complete! Reward collected.',
+  },
   talentos: {
     titulo: '🌳 Talent tree',
     intro: "Each star is a point (the +5%/star Solera isn't spent). Free respec on every Renovation.",
@@ -213,6 +219,7 @@ window.IDIOMAS.en = {
       13: () => 'Check the leaderboard or join a clan',
       14: () => 'Claim the daily reward 🎁',
     15: (o) => `Hire ${o} employee today 👨‍🍳`,
+    16: (o) => `Complete ${o} special orders today 🔥`,
     },
   },
   ranking: {

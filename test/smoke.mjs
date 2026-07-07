@@ -139,8 +139,8 @@ try {
   const saveEnforce = await call('PUT', '/save', { token: V.data.token, body: { state: estadoVera, totalGanado: antesEnforce + RECLAMO_MES } });
   ok(saveEnforce.data.flag === 'recortado_por_autoridad' && saveEnforce.data.totalGanado < antesEnforce + RECLAMO_MES,
     'modo ENFORCE: el cálculo del servidor manda — recorta el reclamo imposible');
-  ok(saveEnforce.data.totalGanado >= antesEnforce + 1_800_000 && saveEnforce.data.totalGanado <= antesEnforce + 1_900_000,
-    'modo ENFORCE: el recorte deja exactamente lo plausible (sesión 8h con clics+boost + 10h offline de pasivo)');
+  ok(saveEnforce.data.totalGanado >= antesEnforce + 2_400_000 && saveEnforce.data.totalGanado <= antesEnforce + 2_500_000,
+    'modo ENFORCE: el recorte deja exactamente lo plausible (8h activas ×1.5 de horas punta + 10h offline; a mano: 2.448.000)');
   const ultimaDisc = discrepanciasVera().at(-1);
   ok(ultimaDisc.modo === 'enforce' && ultimaDisc.aplicado === 1,
     'modo ENFORCE: la discrepancia queda registrada como APLICADA');

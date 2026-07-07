@@ -98,6 +98,9 @@
     border-radius:var(--r-control); padding:var(--sp-1) var(--sp-3); cursor:pointer;
     box-shadow:0 2px 0 var(--sh-oscuro); }
   #eventoBanner:active{ transform:translateY(2px); box-shadow:none; }
+  #puntaBanner{ width:min(480px,92vw); margin:var(--sp-1) auto 0; font-size:var(--t-texto);
+    background:#2a1508; color:var(--crema); border:var(--b-control) solid #ff8844;
+    border-radius:var(--r-control); padding:var(--sp-1) var(--sp-2); text-align:center; line-height:1.7; }
   #eventoBanner .cd{ color:var(--texto-atenuado); }
   .pxp{ background:#120f0c; border:var(--b-control) solid var(--borde); border-radius:var(--r-chip);
     height:12px; overflow:hidden; margin:var(--sp-1) 0 var(--sp-2); }
@@ -221,6 +224,7 @@
   <!-- Banner de live-ops: evento activo / temporada con cuenta atrás (servida por GET /api/eventos;
        oculto sin conexión o sin nada activo). Clic → pase de temporada. -->
   <button id="eventoBanner" style="display:none"></button>
+  <div id="puntaBanner" style="display:none"></div>
 
   <canvas id="lienzo" width="480" height="320"></canvas>
 
@@ -486,16 +490,17 @@ const $=id=>document.getElementById(id);
 let multsPersonal={};
 function recalcularMultsPersonal(){ multsPersonal=Personal.multiplicadoresDe(plantilla); }
 const factorPersonal=(b,idx)=>{ const i=b.base-1; return (multsPersonal[i]&&multsPersonal[i][idx])||1; };
-function porClic(b){ return (b.base + b.ups[0].cant*b.ups[0].n)*factorPersonal(b,0)*efT.clicMult; }
+function porClic(b){ return (b.base + b.ups[0].cant*b.ups[0].n)*factorPersonal(b,0)*efT.clicMult*factorPunta(b); }
 function pasivoBar(b){ if(!b.abierto)return 0; let s=0;
   b.ups.forEach((u,idx)=>{ if(u.tipo==='pasivo') s+=u.cant*u.n*factorPersonal(b,idx);
     else if(u.tipo==='auto') s+=u.n*u.cant*porClic(b)*factorPersonal(b,idx)*efT.autoMult; });
-  return s*efT.pasivoMult; }
+  return s*efT.pasivoMult*factorPunta(b); }
 function ingresosPorSeg(){ let s=0; for(const id in bares) s+=pasivoBar(bares[id]); return s; }
 const costeActual=u=> Math.floor(u.coste*Math.pow(u.mult,u.n)*efT.descMejoras); // BARRIO abarata mejoras
 let acumSeg=0, acumGema=0;
 function tickEconomia(dt){ acumSeg+=dt;
   if(acumSeg>=1000){ const inc=ingresosPorSeg()*multTotal(); dinero+=inc; totalGanado+=inc; totalRun+=inc; acumSeg-=1000;
+    if(puntaActual) progresoPedido(puntaActual.barIdx,'gana',pasivoBar(DEF_BARES[puntaActual.barIdx])*multTotal());
     acumGema++; if(acumGema>=Math.round(600*efT.gemasIntervaloMult)){ gemas+=1; registrarProgresoGemas(1); acumGema=0; } } }
 
 /* ---------- DIBUJO (mundo) ---------- */
@@ -546,6 +551,10 @@ function construirCacheCiudad(){
 /* ---------- VIDA (dinámico, se redibuja cada frame encima de la caché) ---------- */
 // Toldo con balanceo + resplandor de ventana (más intenso de noche) + humo — solo bares abiertos.
 function dibujarEdificioVida(b,cx,cy,tNoche,dt){ if(!b.abierto) return;
+  if(puntaActual && b.base-1===puntaActual.barIdx){    // 🔥 hora punta: el bar late
+    const lat=pulso(reloj,900);
+    resplandor(ctx, b.x*TILE-cx+b.w*TILE/2, b.y*TILE-cy+b.h*TILE/2, 46+lat*14, '#ff8844', .28+.18*lat);
+  }
   const x0=b.x*TILE-cx, y0=b.y*TILE-cy, w=b.w*TILE;
   const dx=b.doorX*TILE-cx, dy=(b.y+b.h)*TILE-cy;
   const sway=(pulso(reloj+b.toldoFase,2600)-.5)*3;
@@ -629,7 +638,9 @@ function refrescarPanel(){ const b=bares[barActual];
     btn.onclick=()=>{ const c=costeActual(u); if(dinero>=c){ dinero-=c; u.n++; registrarProgresoMejora(); avanzarTutorialSi(4); refrescarPanel(); } };
     fila.appendChild(btn); cont.appendChild(fila); }); }
 $('servir').onclick=()=>{ const b=bares[barActual]; if(b&&b.abierto){ const p=porClic(b)*multTotal(); dinero+=p; totalGanado+=p; totalRun+=p;
-  registrarProgresoServir(barActual, p); avanzarTutorialSi(3); } };
+  registrarProgresoServir(barActual, p);
+  progresoPedido(b.base-1,'sirve',1); progresoPedido(b.base-1,'gana',p); // pedidos de la hora punta
+  avanzarTutorialSi(3); } };
 $('salir').onclick=salirBar;
 
 /* ---------- MODAL ---------- */
@@ -804,7 +815,7 @@ function idsMisionesDelDia(fecha=fechaUTC()){
   const fuenteMision6=elegirMision(rng,[FUENTE_COCTELERO,FUENTE_TRAGAPERRAS]);
   const inicioAnio=Date.UTC(Number(fecha.slice(0,4)),0,1);
   const diaDelAnio=Math.floor((Date.UTC(...fecha.split('-').map(Number))-inicioAnio)/86400000);
-  const gruposVariables=[[7,8],[9,10],[13,14,15]];
+  const gruposVariables=[[7,8],[9,10],[13,14,15,16]];
   const variable=elegirMision(rng, gruposVariables[((diaDelAnio%3)+3)%3]);
   return { ids:[servir,economia,variable], fuenteMision6 }; }
 function idsMisionesDeLaSemana(semana=semanaUTC(), estrellasSnapshot=0){
@@ -835,6 +846,7 @@ function objetivoYRecompensa(id, stats, {periodo}={}){ const esSemanal=periodo==
     case 13: return { objetivo:1, recompensa:{ tipo:'gemas', cantidad:3 } };
     case 14: return { objetivo:1, recompensa:{ tipo:'euros', cantidad:50 } };
     case 15: return { objetivo:1, recompensa:recompensaEurosMision(stats) }; // Ficha a un empleado (PERSONAL)
+    case 16: return { objetivo:2, recompensa:recompensaGemasMision(stats) }; // Completa 2 pedidos (HORAS PUNTA)
   } }
 function textoDeMision(id, objetivo, {fuenteMision6}={}){
   const nombreFuente=NOMBRE_FUENTE[fuenteMision6]||NOMBRE_FUENTE[FUENTE_COCTELERO];
@@ -858,6 +870,7 @@ function progresoDeMision(id, periodo, fuenteMision6){
     case 13: return (misiones.logros&&misiones.logros.vioRanking)?1:0; // clan aún no tiene UI en el juego
     case 14: return racha>0?1:0;
     case 15: return claMisiones(raw.fichajesHoy||0,0,100);
+    case 16: return claMisiones(raw.pedidosHoy||0,0,100);
     default: return 0; } }
 
 // Recalcula `misiones` si cambió el día/semana natural (UTC), tomando una foto nueva de
@@ -867,7 +880,7 @@ function asegurarMisionesActualizadas(){
   const hoy=fechaUTC(), semana=semanaUTC();
   if(misiones.fecha!==hoy){ const {fuenteMision6}=idsMisionesDelDia(hoy);
     misiones.fecha=hoy; misiones.snapshotDiario=statsAhora(fuenteMision6);
-    misiones.progresoDiario={ clicsGrifo:0, gananciaPorBar:{}, baresServidos:[], mejorasCompradas:0, gemasGanadas:0, fichajesHoy:0, cosmeticoComprado:false };
+    misiones.progresoDiario={ clicsGrifo:0, gananciaPorBar:{}, baresServidos:[], mejorasCompradas:0, gemasGanadas:0, fichajesHoy:0, pedidosHoy:0, cosmeticoComprado:false };
     misiones.reclamadasDiarias=[]; }
   if(misiones.semana!==semana){ misiones.semana=semana; misiones.snapshotSemanal=statsAhora(); misiones.reclamadasSemanales=[]; }
   misiones.logros=(misiones.logros&&typeof misiones.logros==='object')?misiones.logros:{reclamados:[]};
@@ -1103,7 +1116,7 @@ async function cargarEventos(){
   }catch{ /* sin servidor: sin eventos (todo queda apagado) */ }
 }
 function aplicarEventos(){
-  multEvento=1; descuentoCosmeticos=0; regaloEventoGemas=0;
+  multEvento=1; descuentoCosmeticos=0; regaloEventoGemas=0; puntasLargas=false;
   DEF_BARES.forEach(b=>b.colorEvento=null);
   for(const ev of EVENTOS.activos.filter(enVentana)) for(const e of ev.efectos||[]){
     switch(e.tipo){
@@ -1114,6 +1127,7 @@ function aplicarEventos(){
         break;
       case 'descuento_cosmeticos': descuentoCosmeticos=Math.max(descuentoCosmeticos, Math.min(70, e.porcentaje||0)); break;
       case 'regalo_diario': regaloEventoGemas=Math.max(regaloEventoGemas, Math.min(50, e.gemas||0)); break;
+      case 'puntas_largas': puntasLargas=true; break;  // HORAS PUNTA duran el máximo (120 s)
       case 'mision_evento': break;                   // se pintan en el modal del pase
       default: break;                                // tipo desconocido → ignorar (compat)
     }
@@ -1584,6 +1598,56 @@ async function ficharCandidato(idx){
 function registrarProgresoFichaje(){ if(misiones&&misiones.progresoDiario)
   misiones.progresoDiario.fichajesHoy=(misiones.progresoDiario.fichajesHoy||0)+0; } // el servidor ya lo contó; el espejo llega en r.state
 
+/* ---------- HORAS PUNTA y PEDIDOS (motor canónico en economia.js) ----------
+   Bonus de presencia puro: el ×2 solo aplica con el juego abierto; quien no llega no pierde
+   nada. El pedido se reclama al completarlo: el SERVIDOR re-deriva que existía y paga. */
+let puntaActual=null, puntaForzada=null, puntasLargas=false;
+let pedidoProgreso=0, pedidoObjetivo=null, pedidoReclamado=false;
+const factorPunta=(b)=> (puntaActual && puntaActual.barIdx===b.base-1) ? puntaActual.mult : 1;
+let ultimoSegPunta=0;
+function refrescarPunta(){
+  const seg=Math.floor(Date.now()/1000); if(seg===ultimoSegPunta) return; ultimoSegPunta=seg;
+  const baresMin=DEF_BARES.map(b=>({ab:b.abierto}));
+  const p=puntaForzada && Date.now()/1000<puntaForzada.finSeg ? puntaForzada
+        : Economia.puntaActivaEn(Date.now(), baresMin, {largas:puntasLargas});
+  if(p && (!puntaActual || puntaActual.slot!==p.slot)){       // arranca una ráfaga nueva
+    pedidoProgreso=0; pedidoReclamado=false;
+    pedidoObjetivo=p.pedido ? Economia.objetivoPedido(p.pedido, serializarEstado(), p.barIdx) : null;
+    if(Notificaciones.activadas() && navigator.vibrate) try{ navigator.vibrate(80); }catch{}
+  }
+  if(!p && puntaActual){ pedidoObjetivo=null; }               // termina
+  puntaActual=p;
+  const el=$('puntaBanner');
+  if(!p){ el.style.display='none'; return; }
+  const resta=Math.max(0,Math.floor(p.finSeg-Date.now()/1000));
+  const nom=DEF_BARES[p.barIdx]?DEF_BARES[p.barIdx].nombre:'?';
+  let h=L.punta.banner(nom, `${Math.floor(resta/60)}:${String(resta%60).padStart(2,'0')}`);
+  if(pedidoObjetivo && !pedidoReclamado)
+    h+='<br>'+(pedidoObjetivo.tipo==='sirve'
+      ? L.punta.pedidoSirve(Math.floor(pedidoProgreso), pedidoObjetivo.objetivo)
+      : L.punta.pedidoGana(Math.floor(pedidoProgreso), pedidoObjetivo.objetivo));
+  if(pedidoReclamado) h+='<br>'+L.punta.pedidoHecho;
+  el.innerHTML=h; el.style.display='';
+}
+function progresoPedido(barIdx, tipo, cantidad){   // lo llaman el clic de servir y el tick
+  if(!puntaActual || !pedidoObjetivo || pedidoReclamado || barIdx!==puntaActual.barIdx) return;
+  if(pedidoObjetivo.tipo!==tipo) return;
+  pedidoProgreso+=cantidad;
+  if(pedidoProgreso>=pedidoObjetivo.objetivo) reclamarPedido();
+}
+async function reclamarPedido(){
+  if(pedidoReclamado) return; pedidoReclamado=true;
+  try{ const r=await api('POST','/pedidos/reclamar',{slot:puntaActual.slot});
+    if(r.state) aplicarEstado(r.state);            // premio server-side: €, gema, XP, contador misión 16
+  }catch{ /* forzada con _forzarPunta o sin red: el servidor manda (documentado) */ }
+}
+/* Debug (HANDOFF): fuerza una ráfaga visual YA en el bar 0 (el reclamo del pedido forzado lo
+   rechaza el servidor a propósito; la punta REAL siguiente llega en ≤6 min). */
+window._forzarPunta=(barIdx=0,conPedido=true)=>{ const ahora=Date.now()/1000;
+  puntaForzada={ slot:Economia.slotDe(Date.now()), barIdx, inicioSeg:ahora, finSeg:ahora+90,
+    mult:Economia.PUNTA_MULT, pedido:conPedido?{tipo:'sirve'}:null };
+  ultimoSegPunta=0; refrescarPunta(); return 'punta forzada 90s en bar '+barIdx; };
+
 /* ---------- PWA (instalación + service worker) ----------
    - El SW solo se registra bajo http/https: abrir el HTML con doble clic (file://) sigue
      funcionando exactamente igual que siempre, sin SW ni caché.
@@ -1602,6 +1666,7 @@ if(location.protocol.startsWith('http') && 'serviceWorker' in navigator)
 /* ---------- BUCLE ---------- */
 let ultimo=performance.now();
 function bucle(ahora){ const dt=Math.min(ahora-ultimo,50); ultimo=ahora; tickEconomia(dt);
+  refrescarPunta();
   reloj+=dt*cicloVelocidad;
   if(escena==='mundo'){
     if(modoEditor){ moverCamaraEditor(dt); if(cacheSucia){ construirCacheCiudad(); cacheSucia=false; } }

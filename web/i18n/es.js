@@ -114,6 +114,12 @@ window.IDIOMAS.es = {
     crear: 'Crear',
     unirse: 'Unirse',
   },
+  punta: {
+    banner: (nom, t) => `🔥 ¡Hora punta en ${nom}! ×2 · ${t}`,
+    pedidoSirve: (n, o) => `Pedido especial: sirve ${n}/${o} ahí`,
+    pedidoGana: (n, o) => `Pedido especial: gana ${n}/${o}€ ahí`,
+    pedidoHecho: '✔ ¡Pedido cumplido! Premio cobrado.',
+  },
   talentos: {
     titulo: '🌳 Árbol de talentos',
     intro: 'Cada estrella es un punto (la Solera de +5%/estrella no se gasta). Respec gratis al reformar.',
@@ -212,6 +218,7 @@ window.IDIOMAS.es = {
       13: () => 'Consulta el ranking o entra en un clan',
       14: () => 'Reclama la recompensa diaria 🎁',
     15: (o) => `Ficha a ${o} empleado hoy 👨‍🍳`,
+    16: (o) => `Completa ${o} pedidos especiales hoy 🔥`,
     },
   },
   ranking: {
