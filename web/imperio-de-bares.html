@@ -890,12 +890,59 @@ async function abrirRanking(){ modalActivo=abrirRanking; registrarVioRanking(); 
     let me=null; if(token){ try{ me=await api('GET','/leaderboard/me'); }catch{} }
     const fila=r=>`<div class="fila"><span class="txt">${r.rank}. ${r.name} <span style="color:var(--texto-atenuado)">${r.country||''}</span></span><b>${fmt(r.totalGanado)} €</b></div>`;
     const vacia=`<div class="info">${L.ranking.sinJugadores}</div>`;
-    let h=`<div class="info">${L.ranking.enVivo}</div>`;
+    let h=await seccionClanHtml();                     // 🍻 Mi clan: bote semanal, liga, aportar
+    h+=`<div class="info">${L.ranking.enVivo}</div>`;
     if(me) h+=`<div class="fila" style="border-color:var(--oro)"><span class="txt">${L.ranking.tu} · 🌍 #${me.world.rank} · ${miPais()} #${me.country.rank}</span><b>${fmt(me.world.totalGanado)} €</b></div>`;
     h+=`<div class="seccion">${L.ranking.mundial}</div>`+(w.tabla.length?w.tabla.map(fila).join(''):vacia);
     h+=`<div class="seccion">📍 ${miPais()}</div>`+(c.tabla.length?c.tabla.map(fila).join(''):vacia);
     abrirModal(L.ranking.titulo, h);
   }catch(e){ rankingDemo(); } }
+
+/* --- Clan vivo (sección del modal Ranking): objetivo semanal, liga, aportar, recompensas.
+   La VERDAD (progreso, topes, premios) es del servidor; aquí solo se pinta y se llama. --- */
+async function seccionClanHtml(){
+  if(!token) return '';
+  try{
+    const m=await api('GET','/clans/mio');
+    const pct=Math.min(100,Math.round(100*m.objetivo.progreso/Math.max(1,m.objetivo.meta)));
+    let h=`<div class="seccion">${L.clan.miClan}</div>
+      <div class="fila"><span class="txt"><b>${m.name}</b> [${m.tag}]</span><b>${L.clan.division[m.ligaNombre]||m.ligaNombre}</b></div>
+      <div class="fila" style="flex-direction:column;align-items:stretch;gap:var(--sp-1)">
+        <div style="display:flex;justify-content:space-between;gap:var(--sp-2)"><span class="txt">${L.clan.objetivo}</span><b>${fmt(m.objetivo.progreso)} / ${fmt(m.objetivo.meta)} €</b></div>
+        <div class="progBarra"><div style="width:${pct}%"></div></div>
+        <span style="color:var(--texto-atenuado)">${L.clan.miAporte(fmt(m.miAporte), fmt(m.topeRestante))}</span>
+        <div style="display:flex;gap:var(--sp-2)"><input id="clanAporte" class="txtin" type="number" min="1" step="1" placeholder="€" style="flex:1">
+          <button class="mini btnGema" onclick="aportarClanUI()">${L.clan.aportar}</button></div>
+      </div>`;
+    if(m.recompensaSemanalDisponible)
+      h+=`<div class="fila"><span class="txt">${L.clan.recompensa(m.gemasRecompensaSemanal)}</span><button class="btnEst" onclick="reclamarSemanalClanUI()">${L.clan.reclamar}</button></div>`;
+    try{ const rk=await api('GET','/clans-leaderboard?periodo=temporada&limit=5');
+      h+=`<div class="seccion">${L.clan.rankingTemporada(rk.temporada)}</div>`+
+        rk.tabla.map(cl=>`<div class="fila"><span class="txt">${cl.rank}. ${cl.name} [${cl.tag}] <span style="color:var(--texto-atenuado)">${L.clan.division[cl.ligaNombre]||''}</span></span><b>${fmt(cl.puntos)} ${L.clan.puntos}</b></div>`).join(''); }catch{}
+    return h;
+  }catch(e){
+    if(e&&e.status===404){ // sin clan: crear uno o unirse a uno del ranking acumulado
+      let h=`<div class="seccion">${L.clan.miClan}</div><div class="info">${L.clan.sinClan}</div>
+        <div style="display:flex;gap:var(--sp-2);margin-bottom:var(--sp-2)"><input id="clanNombre" class="txtin" maxlength="24" placeholder="${L.clan.nombrePlaceholder}" style="flex:1">
+          <button class="mini" onclick="crearClanUI()">${L.clan.crear}</button></div>`;
+      try{ const rk=await api('GET','/clans-leaderboard?limit=5');
+        h+=rk.tabla.map(cl=>`<div class="fila"><span class="txt">${cl.rank}. ${cl.name} [${cl.tag}]</span><button onclick="unirseClanUI('${cl.id}')">${L.clan.unirse}</button></div>`).join(''); }catch{}
+      return h;
+    }
+    return ''; // sin conexión: el ranking cae a demo por su cuenta
+  }
+}
+async function aportarClanUI(){ const v=parseInt($('clanAporte').value,10); if(!(v>0))return;
+  try{ const r=await api('POST','/clans/aportar',{cantidad:v});
+    if(r.state) dinero=Math.max(0,Number(r.state.dinero)||0); // el servidor ya cobró el aporte
+  }catch{} abrirRanking(); }
+async function reclamarSemanalClanUI(){
+  try{ const r=await api('POST','/clans/recompensa-semanal');
+    if(r.state){ gemas=Math.max(0,Number(r.state.gemas)||0); registrarProgresoGemas(r.gemas||0); }
+  }catch{} abrirRanking(); }
+async function crearClanUI(){ const n=$('clanNombre').value.trim(); if(n.length<3)return;
+  try{ await api('POST','/clans',{name:n}); }catch{} abrirRanking(); }
+async function unirseClanUI(id){ try{ await api('POST',`/clans/${id}/join`); }catch{} abrirRanking(); }
 
 /* --- Login diario --- */
 function abrirDiario(){ modalActivo=abrirDiario; const d=DIARIO[racha%DIARIO.length];
