@@ -21,6 +21,14 @@ import { paseRouter } from './routes/pase.js';
 export function createApp(db, opciones = {}) {
   const config = { ...configBase, ...(opciones.config || {}) };
   const mailer = opciones.mailer || mailerConsola;
+  // Hallazgo de la auditoría de integración (BAJA, arreglado): el mailer de consola imprime los
+  // códigos de recuperación en los logs — perfecto en desarrollo, peligroso en producción si a
+  // alguien se le olvida enchufar el proveedor real. Aviso alto y claro (no bloqueamos: mejor
+  // un servidor vivo con warning que un despliegue caído).
+  if (config.nodeEnv === 'production' && mailer === mailerConsola) {
+    console.warn('⚠️ PRODUCCIÓN SIN PROVEEDOR DE EMAIL: los códigos de recuperación de contraseña '
+      + 'se están imprimiendo en los logs (mailer de consola). Configura el mailer real (src/lib/mailer.js).');
+  }
   const queries = q(db);
   const app = express();
 
