@@ -45,6 +45,7 @@ function fusionarProgresoDiario(a, b) {
     mejorasCompradas: max(a.mejorasCompradas, b.mejorasCompradas),
     gemasGanadas: max(a.gemasGanadas, b.gemasGanadas),
     fichajesHoy: max(a.fichajesHoy, b.fichajesHoy),
+    pedidosHoy: max(a.pedidosHoy, b.pedidosHoy),
     cosmeticoComprado: !!(a.cosmeticoComprado || b.cosmeticoComprado),
   };
 }
@@ -177,6 +178,9 @@ export function fusionarEstados(anterior, entrante) {
     pase: fusionarPase(anterior.pase, entrante.pase, elegirPreferencia),
     ...fusionarPlantilla(anterior.plantilla, entrante.plantilla, anterior.exPlantilla, entrante.exPlantilla),
     ...fusionarTalentos(anterior.talentos, entrante.talentos),
+    // Pedidos especiales: lista server-owned de slots cobrados (la escribe /pedidos/reclamar);
+    // unión recortada — reenviar un state viejo jamás "descobra" un pedido.
+    pedidos: { reclamados: unionArr(anterior.pedidos?.reclamados, entrante.pedidos?.reclamados).slice(-40) },
   };
 }
 

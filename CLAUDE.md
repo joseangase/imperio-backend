@@ -328,6 +328,14 @@ en local.
   árbol en la suite. Ver ARQUITECTURA-TALENTOS.md y HANDOFF-TALENTOS.md. (Con esto queda
   RESUELTO el misterio de la misión PERSONAL: los encargos llegaron desordenados.)
 
+- **HORAS PUNTA (rama `feature/horas-punta`, 2026-07-07)** — ráfagas activas sin castigar al
+  idle: horas punta deterministas por slot UTC (motor en economia.js, servidor las re-deriva),
+  pedidos especiales con reclamo verificado y anti-replay (premio server-side al total
+  autoritativo), cota refinada con FACTOR_PUNTA_COTA=1.5 (test explícito de no-falsos-
+  positivos + rango del enforce recalibrado a mano: 2.448.000), misión 16 en ambos catálogos,
+  efecto de evento puntas_largas, GRIFO compone dentro de la ráfaga. Debug: _forzarPunta().
+  Ver ARQUITECTURA-HORAS-PUNTA.md y HANDOFF-HORAS-PUNTA.md.
+
 ## Próximas tareas (por prioridad)
 1. El dueño: revisar la rama `integracion` (leer `INFORME-INTEGRACION.md`), promoverla a main
    cuando convenza, y hacer el push de todo a GitHub. Después: los hallazgos abiertos de la

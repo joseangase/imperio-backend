@@ -30,6 +30,11 @@ function validarEfecto(e) {
       return enRango(e.porcentaje, 5, 70) ? null : 'descuento_cosmeticos.porcentaje fuera de 5..70';
     case 'regalo_diario':
       return enRango(e.gemas, 1, 50) ? null : 'regalo_diario.gemas fuera de 1..50 (los regalos en € están prohibidos: ranking)';
+    case 'puntas_largas':
+      // HORAS PUNTA: todas las ráfagas duran el máximo (120 s) durante el evento. Sin
+      // parámetros; dentro del duty que la cota anti-cheat ya asume → cero impacto. Los
+      // clientes viejos lo ignoran (forward-compat).
+      return null;
     case 'candidato_legendario':
       // PERSONAL: garantiza 1 legendario en la bolsa (abre el 5º slot, siempre legendario, de
       // personal.js) mientras el evento esté activo. Sin parámetros. Los clientes viejos lo

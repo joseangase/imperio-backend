@@ -126,8 +126,11 @@
     const clic = porClicTotalDeAbiertos(state?.bares, multsPersonal) * MAX_CLICS_POR_SEG * efT.clicMult;
     const activo = Math.min(dt, SESION_MAX_SEG);
     const pasivoSeg = Math.min(dt, SESION_MAX_SEG + TOPE_OFFLINE_SEG + efT.topeOfflineExtraSeg);
-    return pasivo * pasivoSeg * base * MULT_BOOST_MAX   // pasivo: activo con boost + offline (cota: boost en todo el tramo)
-         + clic * activo * base * MULT_BOOST_MAX;       // clics: solo el tramo activo
+    // FACTOR_PUNTA_COTA cubre horas punta (×2 por rachas) y el flujo máximo de pedidos en el
+    // tramo ACTIVO (offline no hay puntas). Ver test explícito de no-falsos-positivos.
+    const offlineSeg = Math.max(0, pasivoSeg - activo);
+    return pasivo * (activo * FACTOR_PUNTA_COTA + offlineSeg) * base * MULT_BOOST_MAX
+         + clic * activo * base * MULT_BOOST_MAX * FACTOR_PUNTA_COTA;
   }
 
 
@@ -199,6 +202,54 @@
     return ef;
   }
 
+
+  /* ---------- HORAS PUNTA y PEDIDOS (ARQUITECTURA-HORAS-PUNTA.md) ----------
+     Deterministas por slot UTC de 360 s: el cliente las pinta y el servidor las RE-DERIVA
+     para verificar reclamos. Bonus de presencia puro: con la app cerrada no existen. */
+  const PUNTA_SLOT_SEG = 360, PUNTA_MULT = 2;
+  // La cota refinada multiplica el tramo ACTIVO por esto: domina el mejor caso legítimo
+  // (×2 con duty máx 120/360 sobre TODO el ingreso ≈ ×1.33, + pedidos ≈ +8% → ≤ ×1.42).
+  const FACTOR_PUNTA_COTA = 1.5;
+  function hashSemillaEco(str) { let h = 2166136261 >>> 0;
+    for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+  function mulberry32Eco(seed) { let a = seed; return function () { a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  const slotDe = (msEpoch) => Math.floor(msEpoch / 1000 / PUNTA_SLOT_SEG);
+
+  /* La hora punta del slot para ESTE state (elige entre sus bares abiertos). `largas` = efecto
+     de evento puntas_largas (duración máxima). Consume el RNG en orden FIJO para que el
+     determinismo no dependa de las opciones. Devuelve null sin bares abiertos. */
+  function puntaDelSlot(slot, bares, { largas = false } = {}) {
+    const rng = mulberry32Eco(hashSemillaEco('punta:' + slot));
+    const durRnd = rng(), offRnd = rng(), barRnd = rng(), pedidoRnd = rng(), tipoRnd = rng();
+    const abiertos = [];
+    const arr = Array.isArray(bares) ? bares : [];
+    for (let i = 0; i < N_BARES; i++) if (arr[i]?.ab) abiertos.push(i);
+    if (!abiertos.length) return null;
+    const dur = largas ? 120 : 60 + Math.floor(durRnd * 61);            // 60–120 s
+    const offset = Math.floor(offRnd * (PUNTA_SLOT_SEG - dur));         // jamás solapa slots
+    const inicioSeg = slot * PUNTA_SLOT_SEG + offset;
+    const barIdx = abiertos[Math.floor(barRnd * abiertos.length)];
+    const pedido = pedidoRnd < 0.5 ? { tipo: tipoRnd < 0.5 ? 'sirve' : 'gana' } : null;
+    return { slot, barIdx, inicioSeg, finSeg: inicioSeg + dur, mult: PUNTA_MULT, pedido };
+  }
+  const puntaActivaEn = (msEpoch, bares, opts) => {
+    const p = puntaDelSlot(slotDe(msEpoch), bares, opts);
+    const seg = msEpoch / 1000;
+    return p && seg >= p.inicioSeg && seg < p.finSeg ? p : null;
+  };
+  // Objetivo del pedido (para la UI; el reclamo no verifica clics: recompensa fija acotada).
+  function objetivoPedido(pedido, state, barIdx) {
+    let tierMax = 0; const arr = Array.isArray(state?.bares) ? state.bares : [];
+    for (let i = 0; i < N_BARES; i++) if (arr[i]?.ab) tierMax = i + 1;
+    if (pedido?.tipo === 'sirve') return { tipo: 'sirve', objetivo: 10 + tierMax };
+    return { tipo: 'gana', objetivo: Math.max(30, Math.round(25 * pasivoBarPorSeg(barIdx, arr[barIdx]))) };
+  }
+  // Recompensa FIJA y acotada (la escribe el SERVIDOR en el claim): 30 s de ritmo + 1 gema.
+  const recompensaPedido = (state) =>
+    ({ euros: Math.max(50, Math.round(30 * ingresoPasivoTotalPorSeg(state?.bares))), gemas: 1 });
+
   raiz.Economia = {
     G_UP, FUENTES, N_BARES, TRASPASO,
     MAX_CLICS_POR_SEG, MULT_BOOST_MAX, TOPE_OFFLINE_SEG, SESION_MAX_SEG,
@@ -206,5 +257,7 @@
     porClicBar, pasivoBarPorSeg, ingresoPasivoTotalPorSeg,
     techoIngresoPorSeg, acotarTotalGanado, progresoPlausible,
     TALENTOS, EFECTOS_NEUTROS, sanearTalentos, puntosGastados, efectosTalentos,
+    PUNTA_SLOT_SEG, PUNTA_MULT, FACTOR_PUNTA_COTA, slotDe, puntaDelSlot, puntaActivaEn,
+    objetivoPedido, recompensaPedido,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
