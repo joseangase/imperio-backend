@@ -218,6 +218,7 @@
       <button class="hbtn" id="btnDiario">🎁</button><button class="hbtn" id="btnTienda">🛍️</button>
       <button class="hbtn" id="btnMisiones">📋</button>
       <button class="hbtn" id="btnEditor">🏗️</button>
+      <button class="hbtn" id="btnRecetario">📖</button>
     </span>
   </div>
 
@@ -444,6 +445,7 @@ let ultimaActividad=Date.now();
 let misiones=null; // ver sección MISIONES más abajo
 let plantilla=[], exPlantilla=[]; // empleados (ver sección PERSONAL; la EXISTENCIA la valida el servidor)
 let talentos={gen:0,gastados:[]};  // árbol de prestigio (fórmulas canónicas en economia.js)
+let recetario={descubiertas:[],coleccionesPremiadas:[]}, efR={porBar:{},global:1}; // recetario (server-owned)
 let efT=Economia.EFECTOS_NEUTROS;  // efectos agregados de los talentos (caché)
 function recalcularTalentos(){ talentos=Economia.sanearTalentos(talentos,estrellas); efT=Economia.efectosTalentos(talentos); }
 let tutorialHecho=false, tutorialPaso=0; // ver sección TUTORIAL más abajo
@@ -494,7 +496,7 @@ function porClic(b){ return (b.base + b.ups[0].cant*b.ups[0].n)*factorPersonal(b
 function pasivoBar(b){ if(!b.abierto)return 0; let s=0;
   b.ups.forEach((u,idx)=>{ if(u.tipo==='pasivo') s+=u.cant*u.n*factorPersonal(b,idx);
     else if(u.tipo==='auto') s+=u.n*u.cant*porClic(b)*factorPersonal(b,idx)*efT.autoMult; });
-  return s*efT.pasivoMult*factorPunta(b); }
+  return s*efT.pasivoMult*factorPunta(b)*((efR.porBar[b.base-1]||1)*efR.global); } // + recetario
 function ingresosPorSeg(){ let s=0; for(const id in bares) s+=pasivoBar(bares[id]); return s; }
 const costeActual=u=> Math.floor(u.coste*Math.pow(u.mult,u.n)*efT.descMejoras); // BARRIO abarata mejoras
 let acumSeg=0, acumGema=0;
@@ -815,7 +817,7 @@ function idsMisionesDelDia(fecha=fechaUTC()){
   const fuenteMision6=elegirMision(rng,[FUENTE_COCTELERO,FUENTE_TRAGAPERRAS]);
   const inicioAnio=Date.UTC(Number(fecha.slice(0,4)),0,1);
   const diaDelAnio=Math.floor((Date.UTC(...fecha.split('-').map(Number))-inicioAnio)/86400000);
-  const gruposVariables=[[7,8],[9,10],[13,14,15,16]];
+  const gruposVariables=[[7,8],[9,10],[13,14,15,16,17]];
   const variable=elegirMision(rng, gruposVariables[((diaDelAnio%3)+3)%3]);
   return { ids:[servir,economia,variable], fuenteMision6 }; }
 function idsMisionesDeLaSemana(semana=semanaUTC(), estrellasSnapshot=0){
@@ -847,6 +849,7 @@ function objetivoYRecompensa(id, stats, {periodo}={}){ const esSemanal=periodo==
     case 14: return { objetivo:1, recompensa:{ tipo:'euros', cantidad:50 } };
     case 15: return { objetivo:1, recompensa:recompensaEurosMision(stats) }; // Ficha a un empleado (PERSONAL)
     case 16: return { objetivo:2, recompensa:recompensaGemasMision(stats) }; // Completa 2 pedidos (HORAS PUNTA)
+    case 17: return { objetivo:1, recompensa:recompensaEurosMision(stats) }; // Descubre una receta (RECETARIO)
   } }
 function textoDeMision(id, objetivo, {fuenteMision6}={}){
   const nombreFuente=NOMBRE_FUENTE[fuenteMision6]||NOMBRE_FUENTE[FUENTE_COCTELERO];
@@ -871,6 +874,7 @@ function progresoDeMision(id, periodo, fuenteMision6){
     case 14: return racha>0?1:0;
     case 15: return claMisiones(raw.fichajesHoy||0,0,100);
     case 16: return claMisiones(raw.pedidosHoy||0,0,100);
+    case 17: return claMisiones(raw.recetasHoy||0,0,100);
     default: return 0; } }
 
 // Recalcula `misiones` si cambió el día/semana natural (UTC), tomando una foto nueva de
@@ -880,7 +884,7 @@ function asegurarMisionesActualizadas(){
   const hoy=fechaUTC(), semana=semanaUTC();
   if(misiones.fecha!==hoy){ const {fuenteMision6}=idsMisionesDelDia(hoy);
     misiones.fecha=hoy; misiones.snapshotDiario=statsAhora(fuenteMision6);
-    misiones.progresoDiario={ clicsGrifo:0, gananciaPorBar:{}, baresServidos:[], mejorasCompradas:0, gemasGanadas:0, fichajesHoy:0, pedidosHoy:0, cosmeticoComprado:false };
+    misiones.progresoDiario={ clicsGrifo:0, gananciaPorBar:{}, baresServidos:[], mejorasCompradas:0, gemasGanadas:0, fichajesHoy:0, pedidosHoy:0, recetasHoy:0, cosmeticoComprado:false };
     misiones.reclamadasDiarias=[]; }
   if(misiones.semana!==semana){ misiones.semana=semana; misiones.snapshotSemanal=statsAhora(); misiones.reclamadasSemanales=[]; }
   misiones.logros=(misiones.logros&&typeof misiones.logros==='object')?misiones.logros:{reclamados:[]};
@@ -1052,6 +1056,7 @@ $('btnTienda').onclick=abrirTienda; $('btnDiario').onclick=abrirDiario;
 $('btnRanking').onclick=abrirRanking; $('btnReforma').onclick=abrirReforma;
 $('btnMisiones').onclick=abrirMisiones;
 $('btnEditor').onclick=()=>abrirEditor();
+$('btnRecetario').onclick=()=>abrirRecetario();
 
 /* ---------- BACKEND (registro real, guardado en nube, ranking en vivo) ----------
    API_BASE = tu PC ahora; cámbialo por tu dominio al desplegar.
@@ -1251,6 +1256,8 @@ function aplicarEstado(s){ if(!s||s.v!==4) return false;
   recalcularMultsPersonal();
   talentos=(s.talentos&&typeof s.talentos==='object')?s.talentos:{gen:0,gastados:[]}; // migración: partidas viejas → árbol vacío
   recalcularTalentos();
+  recetario=(s.recetario&&typeof s.recetario==='object')?{descubiertas:s.recetario.descubiertas||[],coleccionesPremiadas:s.recetario.coleccionesPremiadas||[]}:{descubiertas:[],coleccionesPremiadas:[]};
+  efR=Economia.efectosRecetario(recetario);
   (s.bares||[]).forEach((bs,i)=>{ const b=DEF_BARES[i]; if(!b)return; b.abierto=!!bs.ab; b.tema=bs.tema||0;
     if(bs.nom) b.nombre=bs.nom; (bs.n||[]).forEach((n,ui)=>{ if(b.ups[ui]) b.ups[ui].n=n; }); });
   // MIGRACIÓN SIN PÉRDIDA: partidas de antes de los mapas personalizados no traen s.mapa (o
@@ -1648,6 +1655,51 @@ window._forzarPunta=(barIdx=0,conPedido=true)=>{ const ahora=Date.now()/1000;
     mult:Economia.PUNTA_MULT, pedido:conPedido?{tipo:'sirve'}:null };
   ultimoSegPunta=0; refrescarPunta(); return 'punta forzada 90s en bar '+barIdx; };
 
+/* ---------- RECETARIO (server-owned: el descubrimiento SOLO vale si el servidor lo valida) */
+function pistaReceta(r){ const c=r.cond, F=Economia.FUENTES;
+  switch(c.tipo){
+    case 'abierto': return L.recetario.pistas.abierto(DEF_BARES[c.bar].nombre);
+    case 'nivel': return L.recetario.pistas.nivel(F[c.fuente].nom, c.n, DEF_BARES[c.bar].nombre);
+    case 'racha': return L.recetario.pistas.racha(c.n);
+    case 'estrellas': return L.recetario.pistas.estrellas(c.n);
+    case 'empleados': return L.recetario.pistas.empleados(c.n);
+    case 'pedidos': return L.recetario.pistas.pedidos(c.n);
+    default: return L.recetario.pistas.evento; } }
+function abrirRecetario(){ modalActivo=abrirRecetario;
+  const d=new Set(recetario.descubiertas);
+  let h=`<div class="info">${L.recetario.intro}</div>`;
+  for(const col of Economia.COLECCIONES){
+    const rs=Economia.recetasDeColeccion(col), tengo=rs.filter(r=>d.has(r.id)).length;
+    h+=`<div class="seccion">${L.recetario.colecciones[col.id]} · ${tengo}/${rs.length}${tengo===rs.length?' ✔':''}</div>`;
+    if(tengo<rs.length) h+=`<div class="info">${L.recetario.faltan(rs.length-tengo)}</div>`;
+    for(const r of rs){ const si=d.has(r.id);
+      h+=`<div class="fila">${si?`<canvas class="retrato receta" width="32" height="32" data-receta="${r.id}"></canvas>`:'<span class="ic">❓</span>'}
+        <span class="txt"><b>${si?r.nombre:'???'}</b><br><span style="color:var(--texto-atenuado)">${si?L.recetario.bonus:pistaReceta(r)}</span></span></div>`; }
+  }
+  abrirModal(L.recetario.titulo,h);
+  document.querySelectorAll('canvas.receta[data-receta]').forEach(c=>{ const g=c.getContext('2d');
+    g.imageSmoothingEnabled=false;
+    Efectos.dibujarReceta(g,0,0,(function(x){let h2=2166136261;for(const ch of x){h2^=ch.charCodeAt(0);h2=Math.imul(h2,16777619);}return h2>>>0;})(c.dataset.receta),32); }); }
+let descubriendo=false, ultimoChequeoRecetas=0;
+async function chequearRecetas(){ // detecta condiciones cumplidas y pide el sello al servidor
+  const ahora=Date.now(); if(descubriendo||!token||ahora-ultimoChequeoRecetas<5000) return;
+  ultimoChequeoRecetas=ahora;
+  const d=new Set(recetario.descubiertas), st=serializarEstado();
+  const candidata=Economia.RECETAS.find(r=>!d.has(r.id)&&r.cond.tipo!=='evento'&&Economia.condicionRecetaCumplida(r,st));
+  if(!candidata) return;
+  descubriendo=true;
+  try{ const r=await api('POST','/recetario/descubrir',{id:candidata.id});
+    if(r.state){ aplicarEstado(r.state);
+      mostrarToastReceta(candidata, r.coleccionCompletada); }
+  }catch{} finally{ descubriendo=false; }
+}
+function mostrarToastReceta(receta, coleccion){
+  const el=$('puntaBanner'); el.style.display='';
+  el.innerHTML=L.recetario.toast(receta.nombre)+(coleccion?('<br>'+L.recetario.coleccionHecha(L.recetario.colecciones[coleccion])):'');
+  setTimeout(()=>{ ultimoSegPunta=0; refrescarPunta(); }, 4000); // a los 4s el banner vuelve a su vida normal
+  if(coleccion) setTimeout(()=>abrirRecetario(), 800);          // celebración: abre el libro
+}
+
 /* ---------- PWA (instalación + service worker) ----------
    - El SW solo se registra bajo http/https: abrir el HTML con doble clic (file://) sigue
      funcionando exactamente igual que siempre, sin SW ni caché.
@@ -1666,7 +1718,7 @@ if(location.protocol.startsWith('http') && 'serviceWorker' in navigator)
 /* ---------- BUCLE ---------- */
 let ultimo=performance.now();
 function bucle(ahora){ const dt=Math.min(ahora-ultimo,50); ultimo=ahora; tickEconomia(dt);
-  refrescarPunta();
+  refrescarPunta(); chequearRecetas();
   reloj+=dt*cicloVelocidad;
   if(escena==='mundo'){
     if(modoEditor){ moverCamaraEditor(dt); if(cacheSucia){ construirCacheCiudad(); cacheSucia=false; } }

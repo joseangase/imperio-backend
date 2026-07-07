@@ -21,6 +21,7 @@ const BLOQUES = [
   ['talentos.mjs',     'árbol de prestigio: saneado/autoridad, presupuesto de poder, migración, respec, fusión'],
   ['personal.mjs',     'empleados: bolsa determinista, fichaje verificado, migración, lápidas, cotas'],
   ['puntas.mjs',       'horas punta: determinismo, reclamo/replay/ventana, cota sin falsos positivos'],
+  ['recetario.mjs',    'recetario: catálogo, techo de bonus, descubrimiento verificado, server-owned, colecciones'],
   ['sistema.mjs',      'recorrido END-TO-END de todo junto: registro→2 dispositivos→misión→evento→pase→clan→ranking→editar ciudad→reabrir'],
   ['seguridad.mjs',    'secretos hardcodeados + npm audit (producción)'],
 ];

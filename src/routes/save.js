@@ -34,7 +34,8 @@ export function saveRouter(queries, config) {
     // El pase de temporada es PROPIEDAD DEL SERVIDOR (lo escriben /pase/* y el hook de
     // /missions/claim): se ignora cualquier `pase` que venga del cliente — si no, un state
     // falsificado con {premium:true, xp:9999} entraría por la fusión (premium=OR, xp=max).
-    if (state && typeof state === 'object') delete state.pase;
+    if (state && typeof state === 'object') { delete state.pase;
+      delete state.recetario; }  // recetario: server-owned al 100% (solo escribe /recetario/descubrir)
 
     // Todo el ciclo leer-fusionar-escribir va en UNA transacción (BEGIN IMMEDIATE): con
     // node:sqlite (síncrono) dos peticiones no se intercalan dentro del handler, pero la

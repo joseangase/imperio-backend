@@ -83,6 +83,35 @@
       g.fillRect(x + 5 * u, y + 5 * u, 22 * u, 2 * u); }
   }
 
+  /* Icono de receta componible (RECETARIO): vaso × licor × adorno derivados de la semilla.
+     `t` = lado en px. Sin imágenes externas; paleta cálida de ESTETICA.md. */
+  const LICORES = ['#e8b84b', '#c0532f', '#5ad1e8', '#6a8f2f', '#8f2f7a', '#f2e9d8'];
+  function dibujarReceta(g, x, y, semilla, t = 32) {
+    const n = semilla >>> 0, u = t / 32;
+    const vaso = n % 3, licor = LICORES[(n >> 2) % 6], adorno = (n >> 5) % 4;
+    g.fillStyle = '#241c14'; g.fillRect(x, y, t, t);
+    g.strokeStyle = '#d8d2c4'; g.lineWidth = 2 * u;
+    if (vaso === 0) {            // copa
+      g.beginPath(); g.moveTo(x + 8 * u, y + 8 * u); g.lineTo(x + 24 * u, y + 8 * u);
+      g.lineTo(x + 16 * u, y + 18 * u); g.lineTo(x + 16 * u, y + 26 * u); g.stroke();
+      g.fillStyle = licor; g.beginPath(); g.moveTo(x + 10 * u, y + 10 * u);
+      g.lineTo(x + 22 * u, y + 10 * u); g.lineTo(x + 16 * u, y + 17 * u); g.closePath(); g.fill();
+      g.strokeRect(x + 11 * u, y + 26 * u, 10 * u, 2 * u);
+    } else if (vaso === 1) {     // tubo
+      g.strokeRect(x + 11 * u, y + 7 * u, 10 * u, 20 * u);
+      g.fillStyle = licor; g.fillRect(x + 12 * u, y + 13 * u, 8 * u, 13 * u);
+    } else {                     // jarra
+      g.strokeRect(x + 9 * u, y + 9 * u, 12 * u, 18 * u);
+      g.strokeRect(x + 21 * u, y + 13 * u, 4 * u, 8 * u);
+      g.fillStyle = licor; g.fillRect(x + 10 * u, y + 14 * u, 10 * u, 12 * u);
+      g.fillStyle = '#f2e9d8'; g.fillRect(x + 10 * u, y + 10 * u, 10 * u, 4 * u); // espuma
+    }
+    if (adorno === 1) { g.fillStyle = '#ffd35a'; g.beginPath(); g.arc(x + 23 * u, y + 8 * u, 3.5 * u, 0, 7); g.fill(); } // limón
+    else if (adorno === 2) { g.fillStyle = '#c0532f'; g.beginPath(); g.moveTo(x + 20 * u, y + 4 * u);                    // sombrilla
+      g.lineTo(x + 28 * u, y + 8 * u); g.lineTo(x + 22 * u, y + 10 * u); g.closePath(); g.fill(); }
+    else if (adorno === 3) { g.fillStyle = '#3f6b3a'; g.beginPath(); g.arc(x + 10 * u, y + 7 * u, 2.5 * u, 0, 7); g.fill(); } // oliva
+  }
+
   raiz.Efectos = { pulso, oscurecer, mezclarColor, hexConAlpha, resplandor,
-    crearFuenteHumo, actualizarHumo, dibujarHumo, dibujarPersona, dibujarRetrato };
+    crearFuenteHumo, actualizarHumo, dibujarHumo, dibujarPersona, dibujarRetrato, dibujarReceta };
 })(typeof window !== 'undefined' ? window : globalThis);

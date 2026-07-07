@@ -336,6 +336,13 @@ en local.
   efecto de evento puntas_largas, GRIFO compone dentro de la ráfaga. Debug: _forzarPunta().
   Ver ARQUITECTURA-HORAS-PUNTA.md y HANDOFF-HORAS-PUNTA.md.
 
+- **RECETARIO (rama `feature/recetario`, 2026-07-07)** — 40 recetas coleccionables que se
+  descubren jugando (condiciones verificables contra el guardado; server-owned al 100%, solo
+  sella POST /recetario/descubrir), +2% al bar temático y +3% global por colección (techo
+  ×1.126 ≤ contrato 1.15 en las cotas), libro 📖 con pistas "???", misión 17, efecto de evento
+  regalo_receta y sinergia con horas punta vía pedidos.total. Ver ARQUITECTURA-RECETARIO.md y
+  HANDOFF-RECETARIO.md.
+
 ## Próximas tareas (por prioridad)
 1. El dueño: revisar la rama `integracion` (leer `INFORME-INTEGRACION.md`), promoverla a main
    cuando convenza, y hacer el push de todo a GitHub. Después: los hallazgos abiertos de la

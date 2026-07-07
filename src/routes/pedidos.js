@@ -38,6 +38,7 @@ export function pedidosRouter(queries, config) {
       const reclamados = Array.isArray(state.pedidos.reclamados) ? state.pedidos.reclamados : [];
       if (reclamados.includes(slot)) return { error: [409, 'ya_reclamado'] };
       state.pedidos.reclamados = [...reclamados, slot].slice(-40);   // server-owned, recortada
+      state.pedidos.total = (Number(state.pedidos.total) || 0) + 1;   // histórico: lo leen las recetas
 
       const premio = Economia.recompensaPedido(state);               // 30 s de ritmo (mín. 50) + 1 gema
       const total = (req.player.total_ganado || 0) + premio.euros;   // € GANADOS: al ranking autoritativo
