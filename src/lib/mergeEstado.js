@@ -44,6 +44,7 @@ function fusionarProgresoDiario(a, b) {
     baresServidos: unionArr(a.baresServidos, b.baresServidos),
     mejorasCompradas: max(a.mejorasCompradas, b.mejorasCompradas),
     gemasGanadas: max(a.gemasGanadas, b.gemasGanadas),
+    fichajesHoy: max(a.fichajesHoy, b.fichajesHoy),
     cosmeticoComprado: !!(a.cosmeticoComprado || b.cosmeticoComprado),
   };
 }
@@ -104,6 +105,30 @@ function fusionarBares(a, b, elegirPreferencia) {
   return out;
 }
 
+// Personal (ARQUITECTURA-PERSONAL.md §4): fichajes = UNIÓN por id (nunca se pierde un
+// fichaje); despidos = unión de lápidas y la plantilla resta las lápidas (despedir en un
+// dispositivo no "resucita" al reconectar otro); por empleado: fichadoEn = MÍNIMO (la
+// antigüedad no se rejuvenece) y la asignación es preferencia por SU asignadoTs.
+// NOTA: la EXISTENCIA legítima la garantiza /save ANTES de llegar aquí (sanearPlantilla:
+// solo ids ya autorizados por los endpoints de fichaje); esto solo fusiona dos copias legales.
+function fusionarPlantilla(a, b, exA, exB) {
+  // Si NINGÚN lado conoce el sistema de personal (partida vieja en ambos), no materializar los
+  // campos: su ausencia es la señal de "sin migrar" que dispara migrarPlantilla tras la fusión.
+  if (a === undefined && b === undefined && exA === undefined && exB === undefined) return {};
+  const lapidas = new Set(unionArr(exA, exB));
+  const porId = new Map();
+  for (const emp of [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])]) {
+    if (!emp || typeof emp.id !== 'string' || lapidas.has(emp.id)) continue;
+    const previo = porId.get(emp.id);
+    if (!previo) { porId.set(emp.id, { ...emp }); continue; }
+    previo.fichadoEn = Math.min(numFinito0(previo.fichadoEn) || Infinity, numFinito0(emp.fichadoEn) || Infinity);
+    if (numFinito0(emp.asignadoTs) >= numFinito0(previo.asignadoTs)) {
+      previo.asignadoA = emp.asignadoA ?? null; previo.asignadoTs = numFinito0(emp.asignadoTs);
+    }
+  }
+  return { plantilla: [...porId.values()], exPlantilla: [...lapidas] };
+}
+
 // Fusiona el `state` guardado (`anterior`, puede no existir) con el que llega ahora (`entrante`).
 // Puro: no muta ninguno de los dos, devuelve un objeto nuevo.
 export function fusionarEstados(anterior, entrante) {
@@ -137,6 +162,7 @@ export function fusionarEstados(anterior, entrante) {
     mapa: elegirPreferencia(anterior.mapa, entrante.mapa) ?? null,
     // Pase de temporada (ARQUITECTURA-EVENTOS.md §2): progreso que nunca retrocede.
     pase: fusionarPase(anterior.pase, entrante.pase, elegirPreferencia),
+    ...fusionarPlantilla(anterior.plantilla, entrante.plantilla, anterior.exPlantilla, entrante.exPlantilla),
   };
 }
 
