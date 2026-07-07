@@ -1,11 +1,13 @@
 import { Router } from 'express';
 import { authRequired, numFinito } from '../lib/auth.js';
 import { reclamarMision } from '../lib/missions.js';
+import { leerEventos, temporadaActiva } from '../lib/eventos.js';
+import { sumarXpPase } from '../lib/pase.js';
 
 // El progreso/objetivos de las misiones se calculan en el cliente a partir del `state` que ya
 // tiene (mismo catálogo de src/lib/missions.js duplicado en el HTML). El único endpoint nuevo
 // es el de reclamar: aquí es donde el servidor deja de fiarse del cliente y verifica de verdad.
-export function missionsRouter(queries) {
+export function missionsRouter(queries, config) {
   const r = Router();
 
   r.post('/missions/claim', authRequired(queries), (req, res) => {
@@ -28,12 +30,23 @@ export function missionsRouter(queries) {
     const total = resultado.recompensa.tipo === 'euros' ? anterior + resultado.recompensa.cantidad : anterior;
     resultado.state.totalGanado = total; // el state que se devuelve debe reflejar el mismo número
 
+    // XP del pase de temporada: SOLO se concede aquí, en el reclamo ya verificado — el cliente
+    // nunca envía XP. Si no hay temporada activa, no pasa nada (partidas viejas: sin cambios).
+    let xpPase = 0;
+    try {
+      const { temporada } = leerEventos(config.eventosFile);
+      if (temporadaActiva(temporada)) {
+        xpPase = periodo === 'semanal' ? temporada.xpMisionSemanal : temporada.xpMisionDiaria;
+        sumarXpPase(resultado.state, temporada, xpPase);
+      }
+    } catch { /* live-ops nunca debe romper el reclamo de una misión */ }
+
     let json; try { json = JSON.stringify(resultado.state); } catch { return res.status(400).json({ error: 'state_no_serializable' }); }
     if (json.length > 200_000) return res.status(413).json({ error: 'state_demasiado_grande' });
 
     queries.putSave(req.player.id, json);
     queries.updatePlayerMeta(req.player.id, { total });
-    res.json({ ok: true, recompensa: resultado.recompensa, totalGanado: total, state: resultado.state });
+    res.json({ ok: true, recompensa: resultado.recompensa, totalGanado: total, state: resultado.state, xpPase });
   });
 
   return r;

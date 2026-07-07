@@ -85,15 +85,17 @@
   }
 
   /* Cota LEGACY (la de siempre): €/s máximos del `state`, asumiendo el caso más favorable
-     durante TODO el intervalo. Generosa a propósito. */
-  function techoIngresoPorSeg(state, totalGanadoHistorico) {
+     durante TODO el intervalo. Generosa a propósito. `multEvento` (opcional, ≥1) es el factor
+     de un evento live-ops `mult_ingresos` activo — es un DATO que servidor y cliente leen del
+     MISMO eventos.json (GET /api/eventos), no una fórmula duplicada. */
+  function techoIngresoPorSeg(state, totalGanadoHistorico, multEvento) {
     const estrellasReclamadas = Number(state?.estrellas) || 0;
     const estrellas = Math.max(0, Math.min(estrellasReclamadas, estrellasMaximasPlausibles(totalGanadoHistorico)));
-    const mult = multPasivo(estrellas) * MULT_BOOST_MAX;
+    const mult = multPasivo(estrellas) * MULT_BOOST_MAX * Math.max(1, multEvento || 1);
     return (ingresoPasivoTotalPorSeg(state?.bares) + porClicTotalDeAbiertos(state?.bares) * MAX_CLICS_POR_SEG) * mult;
   }
-  function acotarTotalGanado({ anterior, propuesto, state, dtSeg }) {
-    const techo = anterior + techoIngresoPorSeg(state, anterior) * Math.max(0, dtSeg);
+  function acotarTotalGanado({ anterior, propuesto, state, dtSeg, multEvento }) {
+    const techo = anterior + techoIngresoPorSeg(state, anterior, multEvento) * Math.max(0, dtSeg);
     if (propuesto > techo) return { total: techo, recortado: true };
     return { total: propuesto, recortado: false };
   }
@@ -103,11 +105,11 @@
      - pasivo: como mucho una sesión activa (SESION_MAX) + el tope offline (10 h) por intervalo;
      - clics y boost: solo durante el tramo activo (nadie clica/ve anuncios con la app cerrada).
      Devuelve el AUMENTO máximo (no el total). */
-  function progresoPlausible(state, dtSeg, totalGanadoHistorico) {
+  function progresoPlausible(state, dtSeg, totalGanadoHistorico, multEvento) {
     const dt = Math.max(0, Number(dtSeg) || 0);
     const estrellasReclamadas = Number(state?.estrellas) || 0;
     const estrellas = Math.max(0, Math.min(estrellasReclamadas, estrellasMaximasPlausibles(totalGanadoHistorico)));
-    const base = multPasivo(estrellas);
+    const base = multPasivo(estrellas) * Math.max(1, multEvento || 1); // factor live-ops (dato compartido)
     const pasivo = ingresoPasivoTotalPorSeg(state?.bares);
     const clic = porClicTotalDeAbiertos(state?.bares) * MAX_CLICS_POR_SEG;
     const activo = Math.min(dt, SESION_MAX_SEG);
