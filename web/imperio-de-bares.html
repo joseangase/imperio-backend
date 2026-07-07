@@ -1,0 +1,1183 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Imperio de Bares</title>
+<!-- PWA: manifest + iconos + color de tema. Los iconos son PLACEHOLDER (scripts/generar-iconos.mjs)
+     hasta que exista el arte final. El service worker (sw.js) se registra al final del script
+     principal, solo bajo http/https — abrir el HTML con doble clic (file://) sigue funcionando. -->
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#191410">
+<link rel="icon" type="image/png" sizes="32x32" href="iconos/favicon-32.png">
+<link rel="apple-touch-icon" href="iconos/apple-touch-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Imperio">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<!-- i18n: diccionarios por idioma, cargados ANTES del script principal. Cada archivo se añade a
+     window.IDIOMAS por su cuenta (ver i18n/es.js) — añadir un idioma nuevo es solo sumar un
+     <script src="i18n/xx.js"> aquí, sin tocar nada más (ver CLAUDE.md). -->
+<script src="i18n/es.js"></script>
+<script src="i18n/en.js"></script>
+<!-- Capas de plataforma: monetización (anuncios/compras, hoy simulados) y notificaciones locales.
+     El juego solo usa sus interfaces (window.Monetizacion / window.Notificaciones); los SDKs
+     reales de mañana se enchufan dentro de esos archivos sin tocar el juego. -->
+<script src="monetizacion.js"></script>
+<script src="notificaciones.js"></script>
+<style>
+  :root{
+    /* Interfaz (paleta existente, sin cambios) */
+    --tinta:#191410; --crema:#f2e9d8; --oro:#e8b84b; --gema:#5ad1e8; --estrella:#ffd35a;
+    --madera:#7a4a2b; --borde:#332a22; --acento:#c0532f; --barbg:#120f0c;
+
+    /* ESTETICA.md §3-4: chrome de interfaz — radios, bordes, sombras, tipografía, espaciado.
+       Todo panel/botón del juego debe usar estos tokens, no valores sueltos. */
+    --r-panel:8px; --r-control:6px; --r-chip:4px;
+    --b-panel:3px; --b-control:2px;
+    --sh-oro:#a97f1e; --sh-gema:#2f8ea0; --sh-estrella:#b8912f; --sh-madera:#4d2e1a;
+    --sh-crema:#9c927e; --sh-oscuro:#000;
+    --t-titulo:15px; --t-panel:12px; --t-boton:11px; --t-seccion:9px; --t-texto:8px; --t-mini:7px;
+    --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:20px;
+    --texto-atenuado:#b7ac97; --texto-tinta:#111; --texto-error:#e08a8a;
+    --disabled-bg:#4a453c; --disabled-fg:#8f887c;
+  }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ margin:0; height:100%; background:#0a0908; color:var(--crema);
+    font-family:'Press Start 2P', monospace; display:flex; align-items:center; justify-content:center;
+    overflow:hidden; touch-action:none; user-select:none; }
+  /* Alto dinámico real en móvil (evita saltos con la barra de direcciones de Safari/Chrome). */
+  @supports (height: 100dvh){ html,body{ height:100dvh; } }
+  /* Notch / barra de estado: reserva ese margen como zona muerta, el juego nunca dibuja ahí. */
+  body{ padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  /* #juego se mide a su tamaño natural (min(96vw,600px) de ancho) y luego se escala UNIFORMEMENTE
+     con JS (ajustarEscalaJuego) para que quepa también en alto, sin deformar el pixel art —
+     ver el bloque "RESPONSIVE" al final del script. transform-origin center = se encoge hacia
+     el centro, así sigue quedando centrado por el flex del body. */
+  #juego{ position:relative; width:min(96vw, 600px); display:flex; flex-direction:column; gap:var(--sp-2);
+    transform-origin:50% 50%; }
+
+  /* Estado deshabilitado ÚNICO para TODOS los botones del juego (ESTETICA.md §4.3). Con !important
+     para que gane siempre a los colores de rol (.btnGema/.btnEst) sin tener que pelear especificidad;
+     esos mismos colores se excluyen a sí mismos cuando el botón está disabled (ver más abajo). */
+  #juego button:disabled, #tutorial button:disabled{
+    background:var(--disabled-bg)!important; color:var(--disabled-fg)!important;
+    box-shadow:none!important; cursor:not-allowed!important; transform:none!important; }
+
+  #hud{ display:flex; justify-content:space-between; align-items:center; gap:5px; flex-wrap:wrap;
+    background:linear-gradient(#241c15,#191410); border:var(--b-panel) solid var(--borde); border-radius:var(--r-panel);
+    padding:var(--sp-2) var(--sp-3); font-size:var(--t-texto); box-shadow:0 3px 0 var(--sh-oscuro); }
+  #hud .val{ color:var(--oro); } #hud .gem{ color:var(--gema); } #hud .est{ color:var(--estrella); }
+  #hud .sep{ opacity:.3; } #hud .hbtns{ display:flex; gap:5px; margin-left:auto; }
+  .hbtn{ font-family:inherit; font-size:12px; background:var(--tinta); color:var(--crema);
+    border:var(--b-control) solid var(--borde); border-radius:var(--r-control); padding:5px 7px; cursor:pointer; }
+  .hbtn:active{ transform:translateY(2px); }
+
+  #lienzo{ width:100%; image-rendering:pixelated; background:#243019; border:var(--b-panel) solid var(--borde);
+    border-radius:var(--r-panel); display:block; box-shadow:0 4px 0 var(--sh-oscuro); }
+
+  #controles{ display:flex; justify-content:center; }
+  #dpad{ display:grid; grid-template-columns:repeat(3,54px); grid-template-rows:repeat(3,54px); gap:6px; }
+  #dpad button{ font-family:inherit; font-size:16px; color:var(--crema);
+    background:linear-gradient(#2c231b,#1c1610); border:var(--b-panel) solid var(--borde); border-radius:var(--r-panel);
+    touch-action:none; cursor:pointer; box-shadow:0 3px 0 var(--sh-oscuro); }
+  #dpad button:active{ background:var(--madera); transform:translateY(2px); box-shadow:0 1px 0 var(--sh-oscuro); }
+  .vacio{ visibility:hidden; }
+
+  /* Móvil/ventana en horizontal y baja (p.ej. teléfono apaisado, 667×375): apilar HUD+canvas+mando
+     en columna no deja alto para nada sin encoger el mando por debajo de un tamaño cómodo al tacto.
+     Con ancho de sobra, en su lugar se pone el mando al lado del canvas (fila) para no sacrificar
+     el tamaño de los botones. */
+  @media (max-height:520px) and (min-width:600px){
+    /* En fila hace falta más ancho que en columna (canvas + mando lado a lado en vez de apilados),
+       así que aquí se relaja el techo de 600px — hay ancho de sobra al ser una ventana panorámica. */
+    #juego{ width:min(96vw,900px); flex-direction:row; flex-wrap:wrap; align-items:flex-start; justify-content:center; }
+    #hud{ width:100%; order:1; }
+    #lienzo{ order:2; width:auto; height:min(80vh,320px); flex:0 1 auto; }
+    #controles{ order:3; align-self:center; }
+  }
+
+  #panelBar,#modal{ position:absolute; inset:0; display:none; flex-direction:column; overflow:hidden;
+    border-radius:var(--r-panel); z-index:5; }
+  #panelBar{ background:var(--barbg); border:var(--b-panel) solid var(--acento); }
+  #modal{ background:rgba(8,7,6,.98); border:var(--b-panel) solid var(--oro); z-index:6; }
+  .cab{ padding:var(--sp-3) var(--sp-4); display:flex; justify-content:space-between; align-items:center; }
+  #barCab{ background:var(--acento); color:var(--texto-tinta); } #modCab{ background:var(--oro); color:var(--texto-tinta); }
+  .cab h2{ margin:0; font-size:var(--t-panel); }
+  .cab .x{ font-family:inherit; font-size:var(--t-boton); background:rgba(0,0,0,.25); color:#fff; border:none;
+    border-radius:var(--r-control); padding:6px 9px; cursor:pointer; }
+  .cuerpo{ padding:var(--sp-3); display:flex; flex-direction:column; gap:var(--sp-2); overflow-y:auto; }
+  .info{ font-size:var(--t-texto); color:var(--texto-atenuado); line-height:1.7; }
+  #servir{ font-family:inherit; font-size:var(--t-boton); color:var(--texto-tinta); background:var(--oro); border:none;
+    border-radius:var(--r-panel); padding:var(--sp-4); cursor:pointer; box-shadow:0 4px 0 var(--sh-oro); }
+  #servir:active{ transform:translateY(3px); box-shadow:0 1px 0 var(--sh-oro); }
+  .fila{ display:flex; justify-content:space-between; align-items:center; gap:var(--sp-2); background:#1d1712;
+    border:var(--b-control) solid var(--borde); border-radius:var(--r-control); padding:var(--sp-2) var(--sp-3); font-size:var(--t-texto); line-height:1.7; }
+  .fila .ic{ font-size:16px; } .fila .txt{ flex:1; } .fila .lv{ color:var(--oro); }
+  .fila button,.mini{ font-family:inherit; font-size:var(--t-texto); color:var(--texto-tinta); background:var(--crema); border:none;
+    border-radius:var(--r-control); padding:8px 10px; cursor:pointer; white-space:nowrap; box-shadow:0 3px 0 var(--sh-crema); }
+  .fila button:active{ transform:translateY(2px); box-shadow:0 1px 0 var(--sh-crema); }
+  .btnGema:not(:disabled){ background:var(--gema)!important; box-shadow:0 3px 0 var(--sh-gema)!important; }
+  .btnEst:not(:disabled){ background:var(--estrella)!important; box-shadow:0 3px 0 var(--sh-estrella)!important; }
+  .acciones{ display:flex; gap:var(--sp-2); } .acciones button{ flex:1; font-family:inherit; font-size:var(--t-texto);
+    color:var(--crema); background:#2a211a; border:var(--b-control) solid var(--borde); border-radius:var(--r-control); padding:var(--sp-3); cursor:pointer; }
+  #salir{ margin:var(--sp-1) var(--sp-3) var(--sp-3); font-family:inherit; font-size:var(--t-texto); color:var(--crema);
+    background:var(--madera); border:none; border-radius:var(--r-panel); padding:var(--sp-3); cursor:pointer; box-shadow:0 4px 0 var(--sh-madera); }
+  #salir:active{ transform:translateY(3px); box-shadow:0 1px 0 var(--sh-madera); }
+  .seccion{ font-size:var(--t-seccion); color:var(--oro); margin:var(--sp-2) 0 var(--sp-1); }
+  .txtin{ font-family:inherit; font-size:var(--t-texto); padding:var(--sp-3); border-radius:var(--r-control); border:var(--b-control) solid var(--borde);
+    background:#1d1712; color:var(--crema); width:100%; }
+  .progBarra{ background:#120f0c; border:var(--b-control) solid var(--borde); border-radius:var(--r-chip); height:10px; overflow:hidden; }
+  .progBarra div{ height:100%; background:var(--oro); }
+
+  /* Tutorial de bienvenida: flota por encima de todo (mundo, panel de bar, modales) pero no
+     bloquea nada — pointer-events:none salvo en sus propios botones. */
+  #tutorial{ position:fixed; left:50%; top:14px; transform:translateX(-50%); width:min(92vw,560px);
+    z-index:1000; display:none; pointer-events:none; }
+  #tutorial.activo{ display:block; }
+  #tutorial .burbuja{ background:rgba(15,13,11,.97); border:var(--b-panel) solid var(--oro); border-radius:var(--r-panel);
+    padding:var(--sp-3) var(--sp-4); box-shadow:0 4px 0 var(--sh-oscuro); }
+  #tutorial .txt{ font-size:var(--t-texto); line-height:1.8; color:var(--crema); }
+  #tutorial .accionesTutorial{ display:flex; gap:var(--sp-2); margin-top:var(--sp-2); }
+  #tutorial button{ font-family:inherit; font-size:var(--t-texto); border:none; border-radius:var(--r-control); padding:var(--sp-2) var(--sp-3);
+    cursor:pointer; white-space:nowrap; pointer-events:auto; }
+  #tutorialOk{ background:var(--oro); color:var(--texto-tinta); box-shadow:0 3px 0 var(--sh-oro); }
+  #btnSaltarTutorial{ background:#2a211a; color:var(--crema); border:var(--b-control) solid var(--borde); }
+
+  /* Registro (puerta de entrada) */
+  #registro{ position:absolute; inset:0; display:flex; flex-direction:column; justify-content:center;
+    gap:var(--sp-3); padding:var(--sp-5); background:rgba(8,7,6,.99); border:var(--b-panel) solid var(--oro); border-radius:var(--r-panel); z-index:20; }
+  #registro h1{ font-size:var(--t-titulo); color:var(--oro); margin:0; text-align:center; }
+  #registro .info{ font-size:var(--t-texto); }
+  #registro label{ font-size:var(--t-texto); display:flex; gap:var(--sp-2); align-items:flex-start; line-height:1.7; }
+  #registro input[type=checkbox]{ width:16px; height:16px; margin-top:1px; }
+  #btnEntrar{ font-family:inherit; font-size:var(--t-boton); color:var(--texto-tinta); background:var(--oro); border:none;
+    border-radius:var(--r-panel); padding:var(--sp-4); cursor:pointer; box-shadow:0 4px 0 var(--sh-oro); }
+  #regError{ font-size:var(--t-texto); color:var(--texto-error); line-height:1.7; }
+  #btnToggleModo{ font-family:inherit; font-size:var(--t-texto); color:var(--oro); background:none; border:none;
+    text-decoration:underline; cursor:pointer; padding:var(--sp-2) 0; }
+</style>
+</head>
+<body>
+<!-- Fuera de #juego a propósito: #juego se escala con transform (ver JS ajustarEscalaJuego) y un
+     transform en un antecesor convertiría este position:fixed en relativo a #juego, no a la pantalla. -->
+<div id="tutorial"><div class="burbuja">
+  <div id="tutorialTexto" class="txt"></div>
+  <div class="accionesTutorial">
+    <button id="tutorialOk" onclick="terminarTutorial()" style="display:none">Entendido, ¡a jugar! 🍻</button>
+    <button id="btnSaltarTutorial" onclick="saltarTutorial()">Saltar tutorial</button>
+  </div>
+</div></div>
+
+<div id="juego">
+  <div id="hud">
+    <span>💰 <span class="val" id="dinero">0</span>€</span><span class="sep">·</span>
+    <span>📈 <span class="val" id="porSeg">0</span>/s</span><span class="sep">·</span>
+    <span>💎 <span class="gem" id="gemas">0</span></span><span class="sep">·</span>
+    <span>🍺 <span class="val" id="abiertos">1</span>/20</span><span class="sep">·</span>
+    <span>⭐ <span class="est" id="estrellas">0</span> ×<span class="est" id="mult">1</span></span>
+    <span class="hbtns">
+      <button class="hbtn" id="btnRanking">🏆</button><button class="hbtn" id="btnReforma">⭐</button>
+      <button class="hbtn" id="btnDiario">🎁</button><button class="hbtn" id="btnTienda">🛍️</button>
+      <button class="hbtn" id="btnMisiones">📋</button>
+    </span>
+  </div>
+
+  <canvas id="lienzo" width="480" height="320"></canvas>
+
+  <div id="controles"><div id="dpad">
+    <button class="vacio"></button><button data-dir="up">▲</button><button class="vacio"></button>
+    <button data-dir="left">◀</button><button class="vacio"></button><button data-dir="right">▶</button>
+    <button class="vacio"></button><button data-dir="down">▼</button><button class="vacio"></button>
+  </div></div>
+
+  <div id="panelBar">
+    <div class="cab" id="barCab"><h2 id="barNombre">Bar</h2><span id="barRitmo" style="font-size:var(--t-mini)">0/s</span></div>
+    <div class="cuerpo">
+      <div class="info" id="barInfo"></div>
+      <button id="servir"><span id="servirTexto">¡Sirve!</span> (+<span id="porClic">1</span>€)</button>
+      <div class="acciones"><button id="btnRenombrar" onclick="abrirRenombrar()">✏️ Renombrar 💎</button>
+        <button id="btnDecorar" onclick="abrirDecorar()">🎨 Decorar 💎</button></div>
+      <div id="mejoras" style="display:flex;flex-direction:column;gap:var(--sp-2);"></div>
+    </div>
+    <button id="salir">↩ Salir a la calle</button>
+  </div>
+
+  <div id="modal"><div class="cab" id="modCab"><h2 id="modTit">Tienda</h2>
+    <button class="x" onclick="cerrarModal()">✕</button></div>
+    <div class="cuerpo" id="modBody"></div></div>
+
+  <!-- Puerta de entrada: registro / login -->
+  <div id="registro">
+    <h1 id="regTitulo">🍺 IMPERIO DE BARES</h1>
+    <div class="info" id="regIntro">Monta tu imperio hostelero. Antes de entrar, déjanos tu correo para tu cuenta y el ranking.</div>
+    <input id="regEmail" class="txtin" type="email" placeholder="tu@correo.com" autocomplete="email">
+    <input id="regPassword" class="txtin" type="password" placeholder="Contraseña (mín. 8 caracteres)" autocomplete="new-password">
+    <label id="regAdsLabel"><input type="checkbox" id="regAds"><span id="regAdsTexto">Acepto recibir comunicaciones y publicidad en mi correo. (Opcional; puedes retirarlo cuando quieras.)</span></label>
+    <div class="info" id="regPolicyInfo">Consulta cómo tratamos tus datos en la política de privacidad. El registro no obliga a aceptar publicidad.</div>
+    <div id="regError" style="display:none"></div>
+    <button id="btnEntrar" disabled>Crear cuenta</button>
+    <button id="btnToggleModo">¿Ya tienes cuenta? Inicia sesión</button>
+  </div>
+</div>
+
+<script>
+/* ==========================================================================
+   IMPERIO DE BARES v4 — 20 bares (ciudad grande), PRESTIGIO (La Reforma),
+   boost por anuncio, y REGISTRO con email + consentimiento (opcional, RGPD).
+   Ranking/clanes/push/guardado de emails/IAP reales => BACKEND (stubs aquí).
+   Ciudad verificada transitable por el arnés (20/20 puertas).
+   ========================================================================== */
+
+/* ---------- CONFIG ---------- */
+const TILE=32, VW=15, VH=10, PASO_MS=140, G_UP=5.5;
+/* Paleta de ciudad — ver ESTETICA.md §2. acera/casa/tejado: edificios cerrados pasan de
+   gris frío a tierra cálida (antes '#6d6d6d'/'#4a4a4a'/'#3a3a3a'); casa/tejado rotan por
+   índice de bar para que la manzana no se vea uniforme. */
+const COL={ cesped:'#3f6b3a',cesped2:'#396235',asfalto:'#6f6a60',asfalto2:'#78736a',acera:'#9a948a',
+  arbol:'#2e7d32',arbolT:'#1f5a23',tronco:'#5a3a22',farola:'#2b2b2b',luz:'#ffe08a',
+  casa:['#c9a97a','#b08a5e','#d9b98a'], tejado:['#8b3a2f','#7a4a2b'] };
+
+const FUENTES=[
+  {k:'grifo',      ic:'🍺', nom:'Grifo (clic)',       tipo:'clic',   cant:t=>t,    c0:15,  mult:1.5},
+  {k:'tabaco',     ic:'🚬', nom:'Estanco',            tipo:'pasivo', cant:t=>t,    c0:20,  mult:1.4},
+  {k:'delivery',   ic:'🛵', nom:'Delivery',           tipo:'pasivo', cant:t=>2*t,  c0:30,  mult:1.5},
+  {k:'camarero',   ic:'🧑‍🍳',nom:'Camarero',           tipo:'pasivo', cant:t=>4*t,  c0:60,  mult:1.6},
+  {k:'coctelero',  ic:'🍸', nom:'Coctelero',          tipo:'pasivo', cant:t=>8*t,  c0:200, mult:1.7},
+  {k:'tragaperras',ic:'🎰', nom:'Tragaperras',        tipo:'pasivo', cant:t=>20*t, c0:500, mult:1.8},
+  {k:'auto',       ic:'🔁', nom:'Camarero automático',tipo:'auto',   cant:t=>1,    c0:120, mult:2.0},
+];
+
+const NOMBRES=['Bar Paco','El Rincón','La Tasca','La Barra','El Chiringuito','La Bodega','Casa Manolo',
+  'El Txoko','La Taberna','Los Caracoles','La Vermutería','El Callejón','La Esquina','Bar Central',
+  'La Cervecera','El Patio','La Terraza','Casa Lola','El Mesón','La Cantina'];
+const PALETA=['#c0532f','#2f7ac0','#6a8f2f','#8f2f7a','#c09a2f','#2f9a8f','#b0472f','#4f5fb0','#8f6a2f','#2f8f5a'];
+
+/* Cosméticos (💎) */
+const SKINS=[
+  {nom:'Clásico',  piel:'#e6b58a',camisa:'#f2e9d8',pelo:'#3a2a1c',delantal:'#4a3b30',coste:0},
+  {nom:'Chef',     piel:'#e6b58a',camisa:'#ffffff',pelo:'#2a2a2a',delantal:'#d94f4f',coste:80},
+  {nom:'Elegante', piel:'#d9a06b',camisa:'#2b2b2b',pelo:'#1a1a1a',delantal:'#111111',coste:150},
+  {nom:'Verano',   piel:'#e6b58a',camisa:'#ffd35a',pelo:'#5a3a1c',delantal:'#e0863a',coste:120},
+];
+const TEMAS=[ {nom:'Taberna',bg:'#120f0c',coste:0},{nom:'Neón',bg:'#15111f',coste:60},
+  {nom:'Playa',bg:'#0f201f',coste:90},{nom:'Lujo',bg:'#1a1508',coste:200} ];
+const PACKS=[ {g:120,e:'0,99 €'},{g:700,e:'3,99 €'},{g:2000,e:'8,99 €'} ];
+const DIARIO=[ {t:'2.000 €',eur:2000},{t:'8 💎',gem:8},{t:'6.000 €',eur:6000},{t:'12 💎',gem:12},
+  {t:'15.000 €',eur:15000},{t:'20 💎',gem:20},{t:'40 💎 🎉',gem:40} ];
+
+/* ---------- IDIOMA (i18n) ----------
+   Diccionarios cargados desde i18n/es.js e i18n/en.js (window.IDIOMAS.es / .en), cada uno con la
+   misma forma. `L` es el diccionario del idioma activo — todo el texto de la interfaz sale de
+   ahí, nunca hardcodeado. NO se traducen nombres propios (bares, mejoras, skins, temas, bots del
+   ranking): eso queda para más adelante (ver CLAUDE.md). Añadir un idioma nuevo = un
+   i18n/xx.js + añadirlo a IDIOMAS_DISPONIBLES, nada más (ver CLAUDE.md). */
+const IDIOMAS_DISPONIBLES=['es','en'];
+function detectarIdioma(){
+  const nav=((navigator.languages&&navigator.languages[0])||navigator.language||'es').toLowerCase();
+  return IDIOMAS_DISPONIBLES.find(i=>nav.startsWith(i)) || 'es'; // 'es' si no reconocemos el idioma
+}
+let idiomaActual = (lsGet('imperio_idioma')||'').trim();
+if(!IDIOMAS_DISPONIBLES.includes(idiomaActual)) idiomaActual=detectarIdioma();
+let L = (window.IDIOMAS && window.IDIOMAS[idiomaActual]) || window.IDIOMAS.es;
+let modalActivo=null; // qué función "abrirX" redibujar si cambia el idioma con el modal abierto
+
+function cambiarIdioma(nuevo){
+  if(!IDIOMAS_DISPONIBLES.includes(nuevo) || nuevo===idiomaActual) return;
+  idiomaActual=nuevo; L=window.IDIOMAS[nuevo]; lsSet('imperio_idioma', nuevo);
+  document.documentElement.lang=nuevo;
+  actualizarTextosEstaticos();
+  if(escena==='bar') refrescarPanel();
+  if(tutorialPaso>0) mostrarPasoTutorial(tutorialPaso);
+  if(modalActivo) modalActivo();
+}
+function actualizarTextosEstaticos(){
+  document.title=L.meta.titulo;
+  $('regTitulo').textContent='🍺 '+L.registro.tituloJuego;
+  $('regEmail').placeholder=L.registro.placeholderEmail;
+  $('regAdsTexto').textContent=L.registro.consentimiento;
+  $('regPolicyInfo').textContent=L.registro.politica;
+  $('servirTexto').textContent=L.bar.servir;
+  $('btnRenombrar').textContent=L.bar.renombrar;
+  $('btnDecorar').textContent=L.bar.decorar;
+  $('salir').textContent=L.bar.salir;
+  $('tutorialOk').textContent=L.tutorial.ok;
+  $('btnSaltarTutorial').textContent=L.tutorial.saltar;
+  actualizarModoUI(); // regIntro / placeholder de contraseña / btnEntrar / btnToggleModo según modoLogin
+}
+
+/* ---------- CIUDAD PROCEDURAL: manzanas por parcelas ----------
+   Todo el mapa sale de UNA matriz de parcelas (PARCELAS_ESPECIALES) recorrida en orden raster
+   (arriba-izq → abajo-der) por construirCiudad(). Un futuro editor solo tendría que cambiar qué
+   hay en cada índice (o qué bar cae en qué hueco) y volver a llamar a construirCiudad(): nada de
+   posiciones sueltas por el código. Los 20 bares llenan las parcelas libres en ese mismo orden;
+   como ya están ordenados de barato (0) a élite (19) por su propio coste (TRASPASO), el barrio
+   barato queda junto al spawn (arriba-izq) y el de élite en la esquina opuesta (abajo-der), sin
+   tener que codificar "distritos" aparte. */
+const N_BARES=20;
+const TRASPASO=[]; for(let i=0;i<N_BARES;i++) TRASPASO.push(i===0?0:Math.round(2000*Math.pow(2.6,i-1)));
+function upsDe(i){ const t=i+1; return FUENTES.map(f=>({k:f.k,ic:f.ic,nom:f.nom,tipo:f.tipo,
+  cant:f.cant(t), coste:Math.round(f.c0*Math.pow(G_UP,i)), mult:f.mult, n:0})); }
+
+const COLS_MANZANAS=6, FILAS_MANZANAS=5, N_PARCELAS=COLS_MANZANAS*FILAS_MANZANAS;
+const PARCELA_W=7, PARCELA_H=6, CALLE_W=3, MX=2, MY=2, BW=5, BH=4;
+const ANCHO=MX+COLS_MANZANAS*(PARCELA_W+CALLE_W)+1, ALTO=MY+FILAS_MANZANAS*(PARCELA_H+CALLE_W)+1;
+// Índice raster (r*COLS_MANZANAS+c) → parcelas que NO son bar: casa decorativa o plaza/parque.
+// Repartidas por el medio (no al final) para no romper el degradado barato→élite de los bares.
+const PARCELAS_ESPECIALES={ 2:'casa',5:'casa',8:'plaza',11:'casa',14:'casa',
+  16:'casa',19:'casa',21:'plaza',23:'casa',25:'casa' };
+
+const mapa=[]; const DEF_BARES=[]; const CASAS=[]; const PLAZAS=[]; const FAROLAS=[]; const BANCOS=[]; const MACETAS=[];
+function construirCiudad(){
+  mapa.length=0; DEF_BARES.length=0; CASAS.length=0; PLAZAS.length=0; FAROLAS.length=0; BANCOS.length=0; MACETAS.length=0;
+  for(let y=0;y<ALTO;y++){ const f=[]; for(let x=0;x<ANCHO;x++)
+    f.push((x===0||y===0||x===ANCHO-1||y===ALTO-1)?2:0); mapa.push(f); }
+  // Calles: bandas completas de CALLE_W tiles entre filas/columnas de parcelas (no tras la última).
+  for(let r=0;r<FILAS_MANZANAS-1;r++){ const y0=MY+r*(PARCELA_H+CALLE_W)+PARCELA_H;
+    for(let y=y0;y<y0+CALLE_W;y++) for(let x=1;x<ANCHO-1;x++) mapa[y][x]=3; }
+  for(let c=0;c<COLS_MANZANAS-1;c++){ const x0=MX+c*(PARCELA_W+CALLE_W)+PARCELA_W;
+    for(let x=x0;x<x0+CALLE_W;x++) for(let y=1;y<ALTO-1;y++) mapa[y][x]=3; }
+  // Farolas: una en el centro de cada cruce de calles (mobiliario urbano + luz nocturna, ver EFECTOS).
+  for(let r=0;r<FILAS_MANZANAS-1;r++) for(let c=0;c<COLS_MANZANAS-1;c++){
+    const fx=MX+c*(PARCELA_W+CALLE_W)+PARCELA_W+1, fy=MY+r*(PARCELA_H+CALLE_W)+PARCELA_H+1;
+    mapa[fy][fx]=4; FAROLAS.push({x:fx,y:fy});
+  }
+
+  let siguienteBar=0;
+  for(let idx=0;idx<N_PARCELAS;idx++){
+    const r=Math.floor(idx/COLS_MANZANAS), c=idx%COLS_MANZANAS;
+    const x=MX+c*(PARCELA_W+CALLE_W)+1, y=MY+r*(PARCELA_H+CALLE_W)+1; // +1 = margen/acera de la parcela
+    const tipo=PARCELAS_ESPECIALES[idx];
+    if(tipo==='plaza'){ PLAZAS.push({x,y,w:BW,h:BH});
+      // Mobiliario de la plaza: bancos (bloquean, borde inferior) y macetas (decorativas, esquinas
+      // superiores) — no ocupan el centro de la parcela, así nunca estorban el paso.
+      BANCOS.push({x:x+1,y:y+BH-1}); BANCOS.push({x:x+BW-2,y:y+BH-1});
+      MACETAS.push({x:x,y:y}); MACETAS.push({x:x+BW-1,y:y});
+      continue; }
+    if(tipo==='casa'){ CASAS.push({x,y,w:BW,h:BH,variante:CASAS.length});
+      for(let yy=y;yy<y+BH;yy++) for(let xx=x;xx<x+BW;xx++) mapa[yy][xx]=1;
+      continue; }
+    const i=siguienteBar++; if(i>=N_BARES) continue; // no debería pasar: 20 parcelas libres exactas
+    const doorX=x+2;
+    DEF_BARES.push({ nombre:NOMBRES[i], x,y,w:BW,h:BH, doorX, color:PALETA[i%PALETA.length],
+      abierto:i===0, traspaso:TRASPASO[i], base:i+1, tema:0, ups:upsDe(i),
+      humo:{particulas:[],acumulador:Math.random()*900}, toldoFase:Math.random()*1000 });
+  }
+  DEF_BARES.forEach((b,i)=>{ for(let y=b.y;y<b.y+b.h;y++) for(let x=b.x;x<b.x+b.w;x++) mapa[y][x]=1;
+    mapa[b.y+b.h][b.doorX]=10+i; b.entrada={x:b.doorX,y:b.y+b.h+1}; });
+  BANCOS.forEach(banco=>{ mapa[banco.y][banco.x]=5; });
+}
+construirCiudad();
+
+const BLOQUEA=new Set([1,2,4,5]); const esPuerta=c=>c>=10 && c<10+N_BARES;
+const bares={}; DEF_BARES.forEach((b,i)=>bares[10+i]=b);
+
+// Spawn: junto a la puerta del bar 0 (el barato, abierto por defecto), mirando hacia él.
+const jugador={ tx:DEF_BARES[0].entrada.x, ty:DEF_BARES[0].entrada.y,
+  px:DEF_BARES[0].entrada.x*TILE, py:DEF_BARES[0].entrada.y*TILE,
+  mirando:'up', moviendo:false, ox:0,oy:0,dx:0,dy:0,t:0 };
+
+/* Verificación de transitabilidad: BFS desde el spawn sobre las mismas reglas de movimiento
+   (BLOQUEA) para confirmar que las 20 puertas son alcanzables a pie. Barato (~N tiles) y se deja
+   como red de seguridad permanente: si el futuro editor desconecta un bar sin querer, avisa por
+   consola en vez de fallar en silencio. */
+function verificarTransitabilidad(){
+  const anda=(x,y)=> x>=0&&y>=0&&x<ANCHO&&y<ALTO && !BLOQUEA.has(mapa[y][x]);
+  const inicio={x:jugador.tx,y:jugador.ty};
+  const visto=new Set([inicio.y*ANCHO+inicio.x]); const cola=[inicio];
+  while(cola.length){ const {x,y}=cola.shift();
+    for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){ const nx=x+dx, ny=y+dy;
+      if(!anda(nx,ny)) continue; const k=ny*ANCHO+nx; if(visto.has(k)) continue;
+      visto.add(k); cola.push({x:nx,y:ny}); } }
+  const inaccesibles=DEF_BARES.filter(b=>!visto.has(b.entrada.y*ANCHO+b.entrada.x));
+  if(inaccesibles.length) console.warn('⚠️ Bares no alcanzables a pie desde el spawn:', inaccesibles.map(b=>b.nombre));
+  else console.log(`✅ Ciudad transitable: ${DEF_BARES.length}/${DEF_BARES.length} puertas alcanzables desde el spawn.`);
+  return inaccesibles;
+}
+verificarTransitabilidad();
+// inicializarPeatones()/construirCacheCiudad() se llaman más abajo, tras la sección DIBUJO
+// (dependen de PEATONES/cacheCiudad, declarados ahí — llamarlas aquí caería en su TDZ).
+
+/* ---------- ESTADO ---------- */
+let dinero=0, gemas=50, escena='mundo', barActual=null;
+let totalGanado=0, totalRun=0, estrellas=0, boostHasta=0, pais='España';
+let cuenta=null;   // {email, ads, ts}  (se guardaría en backend)
+let skinActual=0; const skinsPropias=new Set([0]); const temasPropios=new Set([0]);
+let racha=0, diarioHoy=false, invitadoHecho=false, compartidoHecho=false;
+let ultimaActividad=Date.now();
+let misiones=null; // ver sección MISIONES más abajo
+let tutorialHecho=false, tutorialPaso=0; // ver sección TUTORIAL más abajo
+// jugador (spawn) se define en la sección CIUDAD PROCEDURAL, junto al bar 0.
+
+/* multiplicadores: prestigio (permanente) + boost temporal (×2, 30 min — ajustable por config
+   remota CFG.balance; el tope espejo del servidor es MULT_BOOST_MAX en economySim.js) */
+function multPasivo(){ return 1 + estrellas*0.05; }
+function multTotal(){ return multPasivo() * (Date.now()<boostHasta?CFG.balance.boostMult:1); }
+
+/* ---------- ENTRADAS ---------- */
+const teclas={up:false,down:false,left:false,right:false};
+const MAPTECLA={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',w:'up',s:'down',a:'left',d:'right'};
+const enCampoTexto=()=>{ const el=document.activeElement; if(!el) return false;
+  return el.tagName==='INPUT' || el.tagName==='TEXTAREA' || el.tagName==='SELECT' || el.isContentEditable; };
+addEventListener('keydown',e=>{ if(enCampoTexto())return;
+  if(e.key==='n'){ cicloVelocidad=cicloVelocidad===1?40:1; // debug: acelerar el ciclo día/noche para probarlo rápido
+    console.log(cicloVelocidad>1?'🌙 Ciclo día/noche acelerado (×40)':'☀️ Ciclo día/noche a velocidad normal'); return; }
+  const d=MAPTECLA[e.key]; if(d){teclas[d]=true; e.preventDefault();}});
+addEventListener('keyup',  e=>{const d=MAPTECLA[e.key]; if(d)teclas[d]=false;});
+document.querySelectorAll('#dpad button[data-dir]').forEach(b=>{ const d=b.dataset.dir;
+  const on=e=>{teclas[d]=true;e.preventDefault();}, off=e=>{teclas[d]=false;e.preventDefault();};
+  b.addEventListener('pointerdown',on); b.addEventListener('pointerup',off);
+  b.addEventListener('pointerleave',off); b.addEventListener('pointercancel',off); });
+
+/* ---------- MOVIMIENTO ---------- */
+const DIRS={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]};
+const andable=(tx,ty)=> tx>=0&&ty>=0&&tx<ANCHO&&ty<ALTO && !BLOQUEA.has(mapa[ty][tx]);
+function intentarPaso(){ if(jugador.moviendo)return;
+  const dir=teclas.up?'up':teclas.down?'down':teclas.left?'left':teclas.right?'right':null; if(!dir)return;
+  jugador.mirando=dir; const [dx,dy]=DIRS[dir]; const nx=jugador.tx+dx, ny=jugador.ty+dy;
+  if(!andable(nx,ny))return; jugador.moviendo=true; jugador.t=0; jugador.ox=jugador.px; jugador.oy=jugador.py;
+  jugador.dx=dx; jugador.dy=dy; jugador.tx=nx; jugador.ty=ny; avanzarTutorialSi(1); }
+function actualizarPaso(dt){ if(!jugador.moviendo)return; jugador.t+=dt/PASO_MS;
+  if(jugador.t>=1){ jugador.t=1; jugador.moviendo=false; jugador.px=jugador.tx*TILE; jugador.py=jugador.ty*TILE;
+    const cod=mapa[jugador.ty][jugador.tx]; if(esPuerta(cod)) entrarBar(cod);
+  } else { jugador.px=jugador.ox+jugador.dx*TILE*jugador.t; jugador.py=jugador.oy+jugador.dy*TILE*jugador.t; } }
+
+/* ---------- ECONOMÍA ---------- */
+const $=id=>document.getElementById(id);
+function porClic(b){ return b.base + b.ups[0].cant*b.ups[0].n; }
+function pasivoBar(b){ if(!b.abierto)return 0; let s=0;
+  for(const u of b.ups){ if(u.tipo==='pasivo') s+=u.cant*u.n; else if(u.tipo==='auto') s+=u.n*u.cant*porClic(b); }
+  return s; }
+function ingresosPorSeg(){ let s=0; for(const id in bares) s+=pasivoBar(bares[id]); return s; }
+const costeActual=u=> Math.floor(u.coste*Math.pow(u.mult,u.n));
+let acumSeg=0, acumGema=0;
+function tickEconomia(dt){ acumSeg+=dt;
+  if(acumSeg>=1000){ const inc=ingresosPorSeg()*multTotal(); dinero+=inc; totalGanado+=inc; totalRun+=inc; acumSeg-=1000;
+    acumGema++; if(acumGema>=600){ gemas+=1; registrarProgresoGemas(1); acumGema=0; } } }
+
+/* ---------- DIBUJO (mundo) ---------- */
+const cv=$('lienzo'), ctx=cv.getContext('2d'); ctx.imageSmoothingEnabled=false;
+function oscurecer(hex,f){ const n=parseInt(hex.slice(1),16);
+  return `rgb(${Math.round(((n>>16)&255)*f)},${Math.round(((n>>8)&255)*f)},${Math.round((n&255)*f)})`; }
+function mezclarColor(hexA,hexB,t){ const a=parseInt(hexA.slice(1),16), b=parseInt(hexB.slice(1),16);
+  const ar=(a>>16)&255, ag=(a>>8)&255, az=a&255, br=(b>>16)&255, bg=(b>>8)&255, bz=b&255;
+  return `rgb(${Math.round(ar+(br-ar)*t)},${Math.round(ag+(bg-ag)*t)},${Math.round(az+(bz-az)*t)})`; }
+// Un bar cerrado conserva su color de identidad pero "apagado": se mezcla hacia un marrón cálido
+// oscuro (nunca hacia gris frío) — ESTETICA.md §2/§5 + decisión del dueño sobre bares cerrados.
+function apagar(hex){ return mezclarColor(hex,'#3a2f24',.6); }
+function fmt(n){ n=Math.floor(n); if(n<1000)return ''+n;
+  if(n<1e6)return (n/1000).toFixed(n<1e4?1:0).replace('.0','')+'k';
+  if(n<1e9)return (n/1e6).toFixed(1).replace('.0','')+'M';
+  if(n<1e12)return (n/1e9).toFixed(1).replace('.0','')+'B'; return (n/1e12).toFixed(1).replace('.0','')+'T'; }
+function camara(){ let cx=jugador.px-(VW*TILE)/2+TILE/2, cy=jugador.py-(VH*TILE)/2+TILE/2;
+  cx=Math.max(0,Math.min(cx,ANCHO*TILE-VW*TILE)); cy=Math.max(0,Math.min(cy,ALTO*TILE-VH*TILE)); return {cx,cy}; }
+/* Acera: anillo de 1 casilla de hierba pegada a una fachada de edificio, para leerse como
+   "ciudad" (ESTETICA.md §5). Solo afecta al render; no toca mapa/colisión. */
+function esAcera(x,y){ const vecino=(dx,dy)=>{ const nx=x+dx,ny=y+dy;
+    return nx>=0&&ny>=0&&nx<ANCHO&&ny<ALTO&&mapa[ny][nx]===1; };
+  return vecino(1,0)||vecino(-1,0)||vecino(0,1)||vecino(0,-1); }
+
+/* ---------- EFECTOS (funciones reutilizables — la fase de interiores de bar las reutilizará) ----------
+   Nada de lógica de juego aquí dentro: solo helpers genéricos de dibujo/animación. */
+function pulso(t,periodoMs){ return (Math.sin((t/periodoMs)*Math.PI*2)+1)/2; } // oscilación suave 0..1
+function hexConAlpha(hex,a){ const n=parseInt(hex.slice(1),16); return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${a})`; }
+function resplandor(g,x,y,radio,color,intensidad){ if(intensidad<=0) return;
+  const grad=g.createRadialGradient(x,y,0,x,y,radio);
+  grad.addColorStop(0,hexConAlpha(color,intensidad)); grad.addColorStop(1,hexConAlpha(color,0));
+  g.fillStyle=grad; g.beginPath(); g.arc(x,y,radio,0,Math.PI*2); g.fill(); }
+// Humo: una "fuente" es un objeto {particulas,acumulador} propio de quien lo emite (cada bar
+// abierto tiene el suyo — ver construirCiudad). Reutilizable por cualquier emisor futuro.
+function actualizarHumo(fuente,dt){ fuente.acumulador+=dt;
+  if(fuente.acumulador>950){ fuente.acumulador=0; fuente.particulas.push({dx:(Math.random()-.5)*4,edad:0,vida:2000+Math.random()*700}); }
+  if(fuente.particulas.length){ fuente.particulas.forEach(p=>p.edad+=dt); fuente.particulas=fuente.particulas.filter(p=>p.edad<p.vida); } }
+function dibujarHumo(g,fuente,x,y){ fuente.particulas.forEach(p=>{ const t=p.edad/p.vida, alpha=(1-t)*.3;
+  if(alpha<=0) return; g.fillStyle=`rgba(210,206,198,${alpha.toFixed(3)})`;
+  g.beginPath(); g.arc(x+p.dx*(1+t*2), y-t*24, 3+t*5, 0, Math.PI*2); g.fill(); }); }
+// Ciclo día/noche: ~5 min por vuelta (CICLO_MS), curva suave (nunca un corte brusco). `n` (tecla
+// de debug, ver ENTRADAS) multiplica la velocidad para probarlo rápido sin esperar 5 minutos.
+const CICLO_MS=5*60*1000; let reloj=0, cicloVelocidad=1;
+function cicloDiaNoche(msTotal){ const fase=(msTotal%CICLO_MS)/CICLO_MS; return (1-Math.cos(fase*Math.PI*2))/2; }
+// Dibuja a CUALQUIER persona (jugador o peatón decorativo) con la misma silueta — reutilizable.
+function dibujarPersona(g,jx,jy,S,mirando,bob){ jy+=bob||0;
+  g.fillStyle='rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(jx+TILE/2,jy+TILE-3,10,4,0,0,7); g.fill();
+  g.fillStyle='#2a2320'; g.fillRect(jx+10,jy+26,4,4); g.fillRect(jx+18,jy+26,4,4);
+  g.fillStyle=S.delantal; g.fillRect(jx+8,jy+16,16,12);
+  g.fillStyle=S.camisa; g.fillRect(jx+8,jy+13,16,5);
+  const up=mirando==='up'; g.fillStyle=up?S.pelo:S.piel; g.fillRect(jx+10,jy+4,12,10);
+  g.fillStyle=S.pelo; g.fillRect(jx+9,jy+3,14,4);
+  if(!up){ g.fillStyle='#2a2320'; const oj={down:[[12,10],[18,10]],left:[[11,10]],right:[[17,10]]}[mirando]||[];
+    for(const [ox,oy] of oj) g.fillRect(jx+ox,jy+oy,3,3); } }
+
+/* ---------- CACHÉ DE CIUDAD (rendimiento) ----------
+   Todo lo ESTÁTICO (suelo, edificios, casas, mobiliario) se pinta UNA vez en un canvas offscreen;
+   cada frame solo se hace drawImage() de la parte visible + lo DINÁMICO encima (ver dibujarMundo).
+   Se reconstruye entera cuando cambia qué bares están abiertos (barato en tiempo: 20-30 edificios,
+   nunca por frame) — ver aplicarEstado()/hacerReforma()/compra de traspaso. */
+let cacheCiudad=null, ctxCache=null;
+function dibujarSueloCache(){ for(let y=0;y<ALTO;y++) for(let x=0;x<ANCHO;x++){
+  const sx=x*TILE, sy=y*TILE, c=mapa[y][x], par=(x+y)%2===0;
+  if(c===3||c===4||esPuerta(c)){ ctxCache.fillStyle=par?COL.asfalto:COL.asfalto2; ctxCache.fillRect(sx,sy,TILE,TILE); }
+  else if((c===0||c===5)&&esAcera(x,y)){ ctxCache.fillStyle=COL.acera; ctxCache.fillRect(sx,sy,TILE,TILE); }
+  else{ ctxCache.fillStyle=par?COL.cesped:COL.cesped2; ctxCache.fillRect(sx,sy,TILE,TILE);
+    if((x*7+y*13)%5===0){ ctxCache.fillStyle='rgba(255,255,255,.05)'; ctxCache.fillRect(sx+6,sy+8,3,3);} }
+  if(c===2){ ctxCache.fillStyle=COL.tronco; ctxCache.fillRect(sx+TILE/2-3,sy+16,6,12);
+    ctxCache.fillStyle=COL.arbolT; ctxCache.beginPath(); ctxCache.arc(sx+TILE/2,sy+13,13,0,7); ctxCache.fill();
+    ctxCache.fillStyle=COL.arbol; ctxCache.beginPath(); ctxCache.arc(sx+TILE/2-2,sy+11,9,0,7); ctxCache.fill(); }
+  if(c===4){ ctxCache.fillStyle=COL.farola; ctxCache.fillRect(sx+TILE/2-2,sy+6,4,22); } } } // la luz (noche) se dibuja aparte, cada frame
+function dibujarBancoCache(b){ const x=b.x*TILE, y=b.y*TILE;
+  ctxCache.fillStyle='rgba(0,0,0,.2)'; ctxCache.fillRect(x+3,y+24,26,4);
+  ctxCache.fillStyle=COL.tronco; ctxCache.fillRect(x+2,y+14,28,5); ctxCache.fillRect(x+4,y+19,3,8); ctxCache.fillRect(x+25,y+19,3,8); }
+function dibujarMacetaCache(m){ const x=m.x*TILE, y=m.y*TILE;
+  ctxCache.fillStyle=COL.tejado[0]; ctxCache.beginPath(); ctxCache.moveTo(x+9,y+18); ctxCache.lineTo(x+23,y+18);
+    ctxCache.lineTo(x+20,y+30); ctxCache.lineTo(x+12,y+30); ctxCache.closePath(); ctxCache.fill();
+  ctxCache.fillStyle=COL.arbol; ctxCache.beginPath(); ctxCache.arc(x+16,y+14,8,0,Math.PI*2); ctxCache.fill(); }
+// Casas decorativas: 2-3 variantes de fachada (color Y disposición de ventanas), para que la
+// manzana no se sienta repetitiva — ESTETICA.md pide "2-3 variantes".
+function dibujarCasaCache(b){ const x0=b.x*TILE, y0=b.y*TILE, w=b.w*TILE, h=b.h*TILE, v=b.variante%3;
+  const facha=COL.casa[b.variante%COL.casa.length], tej=COL.tejado[b.variante%COL.tejado.length];
+  ctxCache.fillStyle='rgba(0,0,0,.22)'; ctxCache.fillRect(x0+4,y0+h-2,w,7);
+  ctxCache.fillStyle=facha; ctxCache.fillRect(x0,y0+8,w,h-8);
+  ctxCache.fillStyle=tej; ctxCache.fillRect(x0-2,y0,w+4,11);
+  const ventanas = v===0 ? [[x0+9,14],[x0+w-23,14]] : v===1 ? [[x0+7,10],[x0+w-17,10],[x0+w/2-5,10]] : [[x0+w/2-7,16]];
+  ventanas.forEach(([vx,vs])=>{ ctxCache.fillStyle=oscurecer(tej,.5); ctxCache.fillRect(vx,y0+18,vs,vs);
+    ctxCache.strokeStyle='rgba(0,0,0,.3)'; ctxCache.lineWidth=1; ctxCache.strokeRect(vx,y0+18,vs,vs); });
+  ctxCache.fillStyle=oscurecer(facha,.4); ctxCache.fillRect(x0+w/2-6,y0+h-14,12,14); }
+// Bar: fachada base (estática) — ventanas cálidas/persiana, letrero propio con el color de
+// identidad del bar, toldo SIN el balanceo (eso se dibuja cada frame, ver dibujarEdificioVida).
+function dibujarEdificioCache(b,i){ const x0=b.x*TILE, y0=b.y*TILE, w=b.w*TILE, h=b.h*TILE, ab=b.abierto;
+  const cCerrado=apagar(b.color);
+  ctxCache.fillStyle='rgba(0,0,0,.22)'; ctxCache.fillRect(x0+4,y0+h-2,w,7);
+  ctxCache.fillStyle=ab?b.color:cCerrado; ctxCache.fillRect(x0,y0+8,w,h-8);
+  ctxCache.fillStyle=oscurecer(ab?b.color:cCerrado,.55); ctxCache.fillRect(x0-2,y0,w+4,11);
+  [x0+9,x0+w-23].forEach(vx=>{
+    ctxCache.fillStyle=ab?'#ffe9a8':oscurecer(cCerrado,.5); ctxCache.fillRect(vx,y0+18,14,14);
+    ctxCache.strokeStyle='rgba(0,0,0,.35)'; ctxCache.lineWidth=2; ctxCache.strokeRect(vx,y0+18,14,14);
+    if(!ab){ ctxCache.strokeStyle='rgba(0,0,0,.3)'; ctxCache.lineWidth=1; // persiana bajada (lamas)
+      for(let ly=y0+21;ly<y0+31;ly+=3){ ctxCache.beginPath(); ctxCache.moveTo(vx+1,ly); ctxCache.lineTo(vx+13,ly); ctxCache.stroke(); } } });
+  const dx=b.doorX*TILE, dy=(b.y+b.h)*TILE, signY=y0+h-4;
+  ctxCache.fillStyle=oscurecer(b.color,.4); ctxCache.fillRect(dx-1,signY-11,TILE+2,3); // barra del letrero
+  ctxCache.fillStyle=b.color; ctxCache.fillRect(dx+2,signY-9,TILE-4,7); // letrero propio (color de identidad)
+  ctxCache.strokeStyle='rgba(0,0,0,.3)'; ctxCache.lineWidth=1; ctxCache.strokeRect(dx+2,signY-9,TILE-4,7);
+  ctxCache.fillStyle='#2a1c12'; ctxCache.fillRect(dx+6,dy-2,TILE-12,TILE-2);
+  if(ab) { ctxCache.fillStyle='#4a3220'; ctxCache.fillRect(dx+6,dy-2,TILE-12,4); } // base del toldo
+  else { ctxCache.strokeStyle='rgba(0,0,0,.45)'; ctxCache.lineWidth=2;
+    for(let k=2;k<TILE;k+=5){ ctxCache.beginPath(); ctxCache.moveTo(dx+6,dy-2+k); ctxCache.lineTo(dx+TILE-6,dy-2+k); ctxCache.stroke(); } } }
+function construirCacheCiudad(){
+  if(!cacheCiudad){ cacheCiudad=document.createElement('canvas'); ctxCache=cacheCiudad.getContext('2d'); ctxCache.imageSmoothingEnabled=false; }
+  cacheCiudad.width=ANCHO*TILE; cacheCiudad.height=ALTO*TILE;
+  dibujarSueloCache();
+  CASAS.forEach(dibujarCasaCache);
+  DEF_BARES.forEach((b,i)=>dibujarEdificioCache(b,i));
+  BANCOS.forEach(dibujarBancoCache); MACETAS.forEach(dibujarMacetaCache);
+}
+
+/* ---------- VIDA (dinámico, se redibuja cada frame encima de la caché) ---------- */
+// Toldo con balanceo + resplandor de ventana (más intenso de noche) + humo — solo bares abiertos.
+function dibujarEdificioVida(b,cx,cy,tNoche,dt){ if(!b.abierto) return;
+  const x0=b.x*TILE-cx, y0=b.y*TILE-cy, w=b.w*TILE;
+  const dx=b.doorX*TILE-cx, dy=(b.y+b.h)*TILE-cy;
+  const sway=(pulso(reloj+b.toldoFase,2600)-.5)*3;
+  const ax=dx-6+sway, ay=dy-13, aw=TILE+12;
+  for(let s=0;s<aw;s+=8){ ctx.fillStyle=(Math.floor(s/8)%2)?b.color:'#f2e9d8'; ctx.fillRect(ax+s,ay,8,10); }
+  ctx.fillStyle='rgba(0,0,0,.18)'; ctx.fillRect(ax,ay+10,aw,2);
+  const glow=.18+tNoche*.4;
+  resplandor(ctx,x0+16,y0+25,16,COL.luz,glow); resplandor(ctx,x0+w-16,y0+25,16,COL.luz,glow);
+  actualizarHumo(b.humo,dt); dibujarHumo(ctx,b.humo,x0+w-8,y0+2);
+}
+// Tinte + farolas encendidas: se dibuja ANTES de la vida de los bares/peatones/jugador, así el
+// resplandor de todo lo demás queda "por encima" de la oscuridad, como si de verdad iluminara.
+function dibujarNoche(cx,cy,tNoche){
+  if(tNoche>.02){ ctx.fillStyle=`rgba(15,15,40,${(tNoche*.45).toFixed(3)})`; ctx.fillRect(0,0,cv.width,cv.height); }
+  if(tNoche>.08) FAROLAS.forEach(f=>{ const fx=f.x*TILE-cx+TILE/2, fy=f.y*TILE-cy+6;
+    if(fx<-24||fy<-24||fx>cv.width+24||fy>cv.height+24) return;
+    resplandor(ctx,fx,fy,26,COL.luz,tNoche*.45);
+    ctx.fillStyle=COL.luz; ctx.globalAlpha=Math.min(1,tNoche*1.6); ctx.beginPath(); ctx.arc(fx,fy,4,0,Math.PI*2); ctx.fill(); ctx.globalAlpha=1; });
+}
+// Peatones decorativos: patrullan en línea recta entre dos puntos de una calle real (sin IA, sin
+// colisión, no interactúan) — las coordenadas salen de FAROLAS para que siempre caigan en calle.
+const PEATONES=[];
+function inicializarPeatones(){ PEATONES.length=0;
+  [2,9,15].map(i=>FAROLAS[i]).filter(Boolean).forEach((f,idx)=>{ const y=f.y*TILE+8, cx0=f.x*TILE;
+    PEATONES.push({ y, x1:cx0-140, x2:cx0+140, x:cx0-140+Math.random()*280, dir:idx%2?1:-1, vel:.015+idx*.004, skin:idx%SKINS.length }); }); }
+function actualizarPeatones(dt){ PEATONES.forEach(p=>{ p.x+=p.dir*p.vel*dt;
+  if(p.x>p.x2){ p.x=p.x2; p.dir=-1; } else if(p.x<p.x1){ p.x=p.x1; p.dir=1; } }); }
+function dibujarPeatones(cx,cy){ PEATONES.forEach(p=>{ const jx=p.x-cx, jy=p.y-cy;
+  if(jx<-40||jy<-40||jx>cv.width+40||jy>cv.height+40) return;
+  dibujarPersona(ctx,jx,jy,SKINS[p.skin],p.dir>0?'right':'left',Math.sin(p.x*.05)*2); }); }
+function dibujarJugador(cx,cy){ const S=SKINS[skinActual];
+  const bob=jugador.moviendo?-Math.sin(jugador.t*Math.PI)*3:0;
+  dibujarPersona(ctx,jugador.px-cx,jugador.py-cy,S,jugador.mirando,bob); }
+function dibujarEtiqueta(cx,cy){ for(const id in bares){ const b=bares[id];
+  const d=Math.abs(jugador.tx-b.doorX)+Math.abs(jugador.ty-(b.y+b.h));
+  if(d<=1){ const px=(b.x+b.w/2)*TILE-cx, py=b.y*TILE-cy-16; const txt=b.nombre+(b.abierto?'':' 🔒');
+    ctx.font="9px 'Press Start 2P', monospace"; ctx.textAlign='center'; ctx.textBaseline='middle';
+    const tw=ctx.measureText(txt).width; ctx.fillStyle='rgba(15,13,11,.92)'; ctx.fillRect(px-tw/2-6,py-9,tw+12,17);
+    ctx.fillStyle=b.abierto?'#f2e9d8':'#b7ac97'; ctx.fillText(txt,px,py);
+    ctx.textAlign='left'; ctx.textBaseline='alphabetic'; } } }
+function dibujarMundo(dt){ const {cx,cy}=camara(); ctx.clearRect(0,0,cv.width,cv.height);
+  if(cacheCiudad) ctx.drawImage(cacheCiudad,cx,cy,cv.width,cv.height,0,0,cv.width,cv.height);
+  const tNoche=cicloDiaNoche(reloj);
+  dibujarNoche(cx,cy,tNoche);
+  DEF_BARES.forEach(b=>dibujarEdificioVida(b,cx,cy,tNoche,dt));
+  actualizarPeatones(dt); dibujarPeatones(cx,cy);
+  dibujarJugador(cx,cy); dibujarEtiqueta(cx,cy); }
+
+inicializarPeatones();
+construirCacheCiudad(); // se reconstruye de nuevo en iniciarPartida()/aplicarEstado() con el estado real cargado
+
+/* ---------- PANEL DE BAR ---------- */
+const panel=$('panelBar');
+function entrarBar(cod){ barActual=cod; escena='bar'; const b=bares[cod];
+  panel.style.setProperty('--acento',b.color); panel.style.setProperty('--barbg',TEMAS[b.tema].bg);
+  panel.style.display='flex'; refrescarPanel(); if(cod===10) avanzarTutorialSi(2); }
+function salirBar(){ const b=bares[barActual]; escena='mundo'; panel.style.display='none';
+  jugador.tx=b.entrada.x; jugador.ty=b.entrada.y; jugador.px=jugador.tx*TILE; jugador.py=jugador.ty*TILE;
+  jugador.mirando='down'; jugador.moviendo=false; barActual=null; avanzarTutorialSi(5); }
+function refrescarPanel(){ const b=bares[barActual];
+  $('barNombre').textContent=b.nombre; $('barRitmo').textContent=fmt(pasivoBar(b)*multTotal())+'/s';
+  const cont=$('mejoras'); cont.innerHTML=''; const acc=document.querySelector('#panelBar .acciones');
+  if(!b.abierto){ $('barInfo').textContent=L.bar.cerrado;
+    $('servir').style.display='none'; acc.style.display='none';
+    const fila=document.createElement('div'); fila.className='fila';
+    fila.innerHTML=`<span class="ic">🔑</span><span class="txt">${L.bar.traspasoLocal}</span>`;
+    const btn=document.createElement('button'); btn.textContent=fmt(b.traspaso)+' €'; btn.disabled=dinero<b.traspaso;
+    btn.onclick=()=>{ if(dinero>=b.traspaso){ dinero-=b.traspaso; b.abierto=true; gemas+=3; construirCacheCiudad(); refrescarPanel(); } };
+    fila.appendChild(btn); cont.appendChild(fila); return; }
+  $('servir').style.display='block'; acc.style.display='flex'; $('porClic').textContent=fmt(porClic(b)*multTotal());
+  $('barInfo').textContent=L.bar.infoAbierto;
+  b.ups.forEach(u=>{ const coste=costeActual(u);
+    const ef= u.tipo==='clic'?`+${u.cant}${L.bar.porClic}` : u.tipo==='auto'?`${fmt(u.n*u.cant*porClic(b))}${L.bar.porSeg} ${L.bar.sirveSolo}` : `+${u.cant}${L.bar.porSeg}`;
+    const fila=document.createElement('div'); fila.className='fila';
+    fila.innerHTML=`<span class="ic">${u.ic}</span><span class="txt">${u.nom} <span class="lv">${L.bar.nivelAbrev}${u.n}</span><br>${ef}</span>`;
+    const btn=document.createElement('button'); btn.textContent=fmt(coste)+' €'; btn.disabled=dinero<coste;
+    btn.onclick=()=>{ const c=costeActual(u); if(dinero>=c){ dinero-=c; u.n++; registrarProgresoMejora(); avanzarTutorialSi(4); refrescarPanel(); } };
+    fila.appendChild(btn); cont.appendChild(fila); }); }
+$('servir').onclick=()=>{ const b=bares[barActual]; if(b&&b.abierto){ const p=porClic(b)*multTotal(); dinero+=p; totalGanado+=p; totalRun+=p;
+  registrarProgresoServir(barActual, p); avanzarTutorialSi(3); } };
+$('salir').onclick=salirBar;
+
+/* ---------- MODAL ---------- */
+const modal=$('modal');
+function abrirModal(tit,html){ $('modTit').textContent=tit; $('modBody').innerHTML=html; modal.style.display='flex'; }
+function cerrarModal(){ modal.style.display='none'; modalActivo=null; }
+
+/* --- Tienda (💎 + boost + skins) --- */
+function abrirTienda(){ modalActivo=abrirTienda;
+  let h='<div class="seccion">🌐 '+L.tienda.idioma+'</div>';
+  h+=`<div class="fila"><span class="txt">🇪🇸 Español</span><button onclick="cambiarIdioma('es')" ${idiomaActual==='es'?'disabled':''}>${idiomaActual==='es'?L.tienda.actual:L.tienda.elegir}</button></div>`;
+  h+=`<div class="fila"><span class="txt">🇬🇧 English</span><button onclick="cambiarIdioma('en')" ${idiomaActual==='en'?'disabled':''}>${idiomaActual==='en'?L.tienda.actual:L.tienda.elegir}</button></div>`;
+  // Sección App: instalar como PWA (si el navegador lo ofrece) y recordatorios de bote lleno.
+  if(promptInstalacion || Notificaciones.soportadas()){
+    h+='<div class="seccion">📲 '+L.tienda.app+'</div>';
+    if(promptInstalacion)
+      h+=`<div class="fila"><span class="txt">${L.tienda.instalarApp}</span><button onclick="instalarApp()">${L.tienda.instalar}</button></div>`;
+    if(Notificaciones.soportadas() && CFG.flags.notificacionesActivas){ const perm=Notificaciones.permiso(), notifOk=Notificaciones.activadas();
+      h+=`<div class="fila"><span class="txt">${L.tienda.notificaciones}</span><button onclick="activarNotificaciones()" ${notifOk||perm==='denied'?'disabled':''}>${notifOk?L.tienda.notifActivadas:(perm==='denied'?L.tienda.notifDenegadas:L.tienda.activar)}</button></div>`; }
+  }
+  h+='<div class="seccion">'+L.tienda.conseguirGemas+'</div>';
+  PACKS.forEach((p,i)=>{ h+=`<div class="fila"><span class="txt">💎 ${p.g} ${L.tienda.gemas}</span>
+    <button class="btnGema" onclick="comprarPack(${i})">${p.e}</button></div>`; });
+  const anunciosOk=Monetizacion.anunciosDisponibles(CFG.flags.anunciosActivos); // apagable por config remota
+  if(anunciosOk) h+=`<div class="fila"><span class="txt">${L.tienda.verAnuncio}</span><button onclick="verAnuncio()">+8 💎</button></div>`;
+  h+=`<div class="fila"><span class="txt">${L.tienda.invitarAmigo}</span><button onclick="invitarAmigos()" ${invitadoHecho?'disabled':''}>+40 💎</button></div>`;
+  h+=`<div class="fila"><span class="txt">${L.tienda.compartirRedes}</span><button onclick="compartirRedes()" ${compartidoHecho?'disabled':''}>+20 💎</button></div>`;
+  if(anunciosOk){
+    h+='<div class="seccion">'+L.tienda.turbo+'</div>';
+    const act=Date.now()<boostHasta;
+    h+=`<div class="fila"><span class="txt">${L.tienda.boostAnuncio}</span><button onclick="boostAnuncio()" ${act?'disabled':''}>${act?L.tienda.activo:L.tienda.activar}</button></div>`;
+  }
+  h+=`<div class="info">${L.tienda.infoComprar}</div>`;
+  h+='<div class="seccion">'+L.tienda.aspectoJugador+'</div>';
+  SKINS.forEach((s,i)=>{ const propia=skinsPropias.has(i), eq=skinActual===i;
+    h+=`<div class="fila"><span class="txt">🧑 ${s.nom}</span>`+
+       (propia? `<button onclick="equiparSkin(${i})" ${eq?'disabled':''}>${eq?L.tienda.equipado:L.tienda.equipar}</button>`
+              : `<button class="btnGema" onclick="comprarSkin(${i})">💎 ${s.coste}</button>`)+`</div>`; });
+  abrirModal(L.tienda.titulo, h); }
+/* Compras y anuncios pasan SIEMPRE por window.Monetizacion (monetizacion.js): hoy son los mismos
+   stubs de siempre, mañana serán AdMob/Play Billing/StoreKit sin tocar estas funciones apenas.
+   Regla de oro (documentada en monetizacion.js): el dinero real jamás compra producción. */
+const IDS_PACK=['pack_gemas_120','pack_gemas_700','pack_gemas_2000']; // mismo orden que PACKS
+async function comprarPack(i){ const r=await Monetizacion.comprar(IDS_PACK[i]);
+  if(r.ok){ gemas+=r.producto.gemas; registrarProgresoGemas(r.producto.gemas); } abrirTienda(); }
+function verAnuncio(){ const b=event.target; b.textContent=L.tienda.viendo; b.disabled=true;
+  Monetizacion.mostrarAnuncioRecompensado('gemas').then(r=>{
+    if(r.ok){ gemas+=8; registrarProgresoGemas(8); } abrirTienda(); }); }
+function invitarAmigos(){ if(invitadoHecho)return; invitadoHecho=true; gemas+=40; registrarProgresoGemas(40); /* TODO: referido+atribución */
+  if(navigator.share) navigator.share({title:L.meta.titulo,text:L.compartir.invitar}).catch(()=>{}); abrirTienda(); }
+function compartirRedes(){ if(compartidoHecho)return; compartidoHecho=true; gemas+=20; registrarProgresoGemas(20); /* TODO: deep links */
+  if(navigator.share) navigator.share({title:L.meta.titulo,text:L.compartir.general}).catch(()=>{}); abrirTienda(); }
+function boostAnuncio(){ if(Date.now()<boostHasta)return; const b=event.target; b.textContent=L.tienda.viendo; b.disabled=true;
+  Monetizacion.mostrarAnuncioRecompensado('boost').then(r=>{
+    if(r.ok) boostHasta=Date.now()+CFG.balance.boostMinutos*60*1000; abrirTienda(); }); }
+function comprarSkin(i){ const s=SKINS[i]; if(gemas>=s.coste){ gemas-=s.coste; skinsPropias.add(i); skinActual=i; registrarProgresoCosmetico(); abrirTienda(); } }
+function equiparSkin(i){ skinActual=i; abrirTienda(); }
+
+/* --- Renombrar / Decorar (💎) --- */
+const COSTE_RENOMBRE=60;
+function abrirRenombrar(){ modalActivo=abrirRenombrar; const b=bares[barActual];
+  abrirModal(L.renombrar.titulo, `<div class="info">${L.renombrar.coste(COSTE_RENOMBRE, gemas)}</div>
+    <input id="nuevoNom" class="txtin" maxlength="16" value="${b.nombre}">
+    <button class="mini btnGema" style="margin-top:var(--sp-2)" onclick="aplicarRename()">${L.renombrar.boton(COSTE_RENOMBRE)}</button>`); }
+function aplicarRename(){ const v=$('nuevoNom').value.trim(); if(!v)return;
+  if(gemas>=COSTE_RENOMBRE){ gemas-=COSTE_RENOMBRE; bares[barActual].nombre=v; registrarProgresoCosmetico(); cerrarModal(); refrescarPanel(); } }
+function abrirDecorar(){ modalActivo=abrirDecorar; const b=bares[barActual]; let h='<div class="seccion">'+L.decorar.estetica+'</div>';
+  TEMAS.forEach((tm,i)=>{ const propio=temasPropios.has(i), eq=b.tema===i;
+    h+=`<div class="fila"><span class="txt">🎨 ${tm.nom}</span>`+
+      (propio? `<button onclick="equiparTema(${i})" ${eq?'disabled':''}>${eq?L.decorar.puesto:L.decorar.poner}</button>`
+             : `<button class="btnGema" onclick="comprarTema(${i})">💎 ${tm.coste}</button>`)+`</div>`; });
+  abrirModal(L.decorar.tituloPrefijo+b.nombre, h); }
+function comprarTema(i){ const tm=TEMAS[i]; if(gemas>=tm.coste){ gemas-=tm.coste; temasPropios.add(i); registrarProgresoCosmetico(); equiparTema(i); } }
+function equiparTema(i){ const b=bares[barActual]; b.tema=i; panel.style.setProperty('--barbg',TEMAS[i].bg); abrirDecorar(); }
+
+/* --- Prestigio: La Reforma --- */
+function estrellasSiReforma(){ return Math.max(0, Math.floor(Math.sqrt(totalRun/10000))); }
+function abrirReforma(){ modalActivo=abrirReforma; const gan=estrellasSiReforma();
+  abrirModal(L.reforma.titulo,
+    `<div class="info">${L.reforma.intro}</div>
+     <div class="fila"><span class="ic">⭐</span><span class="txt">${L.reforma.estrellasAhora}</span><b>${estrellas} (×${multPasivo().toFixed(2)})</b></div>
+     <div class="fila"><span class="ic">✨</span><span class="txt">${L.reforma.siReformas}</span><b>+${gan} ⭐</b></div>
+     <button class="mini btnEst" style="margin-top:var(--sp-2)" onclick="hacerReforma()" ${gan<1?'disabled':''}>${gan<1?L.reforma.aunNoCompensa:L.reforma.reformar(gan)}</button>`); }
+function hacerReforma(){ const gan=estrellasSiReforma(); if(gan<1)return;
+  estrellas+=gan; totalRun=0; dinero=0;
+  DEF_BARES.forEach((b,i)=>{ b.abierto=i===0; b.ups=upsDe(i); });
+  construirCacheCiudad();
+  if(escena==='bar') salirBar(); cerrarModal(); }
+
+/* --- TUTORIAL de bienvenida (solo hasta completarlo o saltarlo, una vez por cuenta) ---------
+   Burbuja flotante no bloqueante (ver CSS #tutorial: pointer-events:none salvo sus botones).
+   Cada paso avanza solo cuando el jugador hace la acción correspondiente; "Saltar tutorial"
+   está siempre visible. El resultado (hecho/saltado, da igual cuál) se guarda en `state` para
+   que no reaparezca en futuras sesiones ni en otro dispositivo una vez sincronizado. --- */
+function mostrarPasoTutorial(paso){ tutorialPaso=paso;
+  $('tutorialTexto').textContent=L.tutorial['paso'+paso]||'';
+  $('tutorialOk').style.display = paso>=5 ? 'inline-block' : 'none';
+  $('tutorial').classList.add('activo'); }
+function ocultarTutorial(){ tutorialPaso=0; $('tutorial').classList.remove('activo'); }
+function avanzarTutorialSi(paso){ if(tutorialPaso===paso) mostrarPasoTutorial(paso+1); }
+function saltarTutorial(){ tutorialHecho=true; ocultarTutorial(); guardarNube(); }
+function terminarTutorial(){ tutorialHecho=true; ocultarTutorial(); guardarNube(); }
+
+/* --- MISIONES diarias/semanales ------------------------------------------------------------
+   Catálogo de 14 tipos fijo, igual que src/lib/missions.js del backend (sin import compartido
+   porque este HTML va suelto — si tocas fórmulas/rotación allí, tócalas también aquí). El
+   progreso se guarda dentro de `misiones` (persiste con el resto de la partida); el servidor
+   verifica de verdad al reclamar, no se fía ciegamente de este cálculo local. --- */
+const FUENTE_COCTELERO=4, FUENTE_TRAGAPERRAS=5;
+const NOMBRE_FUENTE={ [FUENTE_COCTELERO]:'Coctelero', [FUENTE_TRAGAPERRAS]:'Tragaperras' };
+const claMisiones=(n,mn,mx)=>Math.min(mx,Math.max(mn,n));
+
+const fechaUTC=(d=new Date())=>d.toISOString().slice(0,10);
+function semanaUTC(d=new Date()){ const dia=d.getUTCDay()||7; const lunes=new Date(d);
+  lunes.setUTCDate(d.getUTCDate()-dia+1); return fechaUTC(lunes); }
+function hashSemilla(str){ let h=2166136261>>>0; for(let i=0;i<str.length;i++){ h^=str.charCodeAt(i); h=Math.imul(h,16777619); } return h>>>0; }
+function mulberry32(seed){ let a=seed; return function(){ a|=0; a=(a+0x6D2B79F5)|0;
+  let t=Math.imul(a^(a>>>15),1|a); t=(t+Math.imul(t^(t>>>7),61|t))^t; return ((t^(t>>>14))>>>0)/4294967296; }; }
+const rngDe=(semilla)=>mulberry32(hashSemilla(semilla));
+const elegirMision=(rng,arr)=>arr[Math.floor(rng()*arr.length)];
+
+function statsAhora(fuenteIdx){ let tierMax=0,baresAbiertos=0,mejorBarRitmo=0,nivelFuente=0;
+  DEF_BARES.forEach((b,i)=>{ if(!b.abierto)return; tierMax=i+1; baresAbiertos++;
+    mejorBarRitmo=Math.max(mejorBarRitmo, pasivoBar(b));
+    if(fuenteIdx!==undefined) nivelFuente=Math.max(nivelFuente, (b.ups[fuenteIdx]&&b.ups[fuenteIdx].n)||0); });
+  const mult=multPasivo(); const ritmo=ingresosPorSeg()*mult; // sin boost: no debe fijar objetivos
+  return { tierMax, baresAbiertos, mejorBarRitmo, estrellas, mult, ritmo, nivelFuente }; }
+
+function idsMisionesDelDia(fecha=fechaUTC()){
+  const rng=rngDe('diaria:'+fecha);
+  const servir=elegirMision(rng,[1,2,3]), economia=elegirMision(rng,[4,5,6]);
+  const fuenteMision6=elegirMision(rng,[FUENTE_COCTELERO,FUENTE_TRAGAPERRAS]);
+  const inicioAnio=Date.UTC(Number(fecha.slice(0,4)),0,1);
+  const diaDelAnio=Math.floor((Date.UTC(...fecha.split('-').map(Number))-inicioAnio)/86400000);
+  const gruposVariables=[[7,8],[9,10],[13,14]];
+  const variable=elegirMision(rng, gruposVariables[((diaDelAnio%3)+3)%3]);
+  return { ids:[servir,economia,variable], fuenteMision6 }; }
+function idsMisionesDeLaSemana(semana=semanaUTC(), estrellasSnapshot=0){
+  return estrellasSnapshot>=10 ? [11,8] : [11,12]; }
+
+function recompensaEurosMision(stats){ const base=Math.max(stats.ritmo, stats.tierMax+1);
+  return { tipo:'euros', cantidad:Math.round(base*60*15) }; }
+function recompensaGemasMision(stats){ return { tipo:'gemas', cantidad:claMisiones(Math.round(5+stats.tierMax*0.5),5,15) }; }
+function recompensaEurosSemanalMision(stats){ const r=recompensaEurosMision(stats); return { tipo:'euros', cantidad:r.cantidad*4 }; }
+function recompensaGemasSemanalMision(stats){ return { tipo:'gemas', cantidad:claMisiones(Math.round(30+stats.tierMax*1.5),30,60) }; }
+
+function objetivoYRecompensa(id, stats, {periodo}={}){ const esSemanal=periodo==='semanal';
+  switch(id){
+    case 1: return { objetivo:Math.round(30+stats.tierMax*4), recompensa:recompensaEurosMision(stats) };
+    case 2: return { objetivo:Math.round(Math.max(stats.mejorBarRitmo, stats.tierMax+1)*60*5), recompensa:recompensaGemasMision(stats) };
+    case 3: return { objetivo:3, recompensa:recompensaEurosMision(stats) };
+    case 4: return { objetivo:Math.round(Math.max(stats.ritmo*1.3, (stats.tierMax+1)*1.5)), recompensa:recompensaGemasMision(stats) };
+    case 5: return { objetivo:claMisiones(5+Math.floor(stats.tierMax/4),5,12), recompensa:recompensaEurosMision(stats) };
+    case 6: return { objetivo:stats.nivelFuente+claMisiones(3+Math.floor(stats.tierMax/6),3,8), recompensa:recompensaGemasMision(stats) };
+    case 7: return { objetivo:1, recompensa:recompensaEurosMision(stats) };
+    case 8: return esSemanal
+      ? { objetivo:claMisiones(2+Math.floor(stats.baresAbiertos/5),2,4), recompensa:recompensaEurosSemanalMision(stats) }
+      : { objetivo:1, recompensa:recompensaEurosMision(stats) };
+    case 9: return { objetivo:claMisiones(10+stats.tierMax,10,30), recompensa:recompensaEurosMision(stats) };
+    case 10: return { objetivo:1, recompensa:recompensaGemasMision(stats) };
+    case 11: return { objetivo:1, recompensa:recompensaEurosSemanalMision(stats) };
+    case 12: return { objetivo:Math.round((stats.mult+0.2)*100)/100, recompensa:recompensaGemasSemanalMision(stats) };
+    case 13: return { objetivo:1, recompensa:{ tipo:'gemas', cantidad:3 } };
+    case 14: return { objetivo:1, recompensa:{ tipo:'euros', cantidad:50 } };
+  } }
+function textoDeMision(id, objetivo, {fuenteMision6}={}){
+  const nombreFuente=NOMBRE_FUENTE[fuenteMision6]||NOMBRE_FUENTE[FUENTE_COCTELERO];
+  const fn=L.misiones.texto[id]; return fn?fn(objetivo,nombreFuente):''; }
+
+function progresoDeMision(id, periodo, fuenteMision6){
+  const raw=(periodo==='semanal' ? misiones.progresoSemanal : misiones.progresoDiario)||{};
+  switch(id){
+    case 1: return claMisiones(raw.clicsGrifo||0, 0, 200000);
+    case 2: { const m=raw.gananciaPorBar||{}; const vals=Object.values(m); return vals.length?Math.max(0,...vals):0; }
+    case 3: return Math.min(3, new Set(raw.baresServidos||[]).size);
+    case 4: return statsAhora().ritmo;
+    case 5: return claMisiones(raw.mejorasCompradas||0, 0, 100000);
+    case 6: { let max=0; DEF_BARES.forEach(b=>{ max=Math.max(max, (b.ups[fuenteMision6]&&b.ups[fuenteMision6].n)||0); }); return max; }
+    case 7: case 8: { const snap=periodo==='semanal'?misiones.snapshotSemanal:misiones.snapshotDiario;
+      return Math.max(0, statsAhora().baresAbiertos-(snap?snap.baresAbiertos:0)); }
+    case 9: return claMisiones(raw.gemasGanadas||0, 0, 100000);
+    case 10: return raw.cosmeticoComprado?1:0;
+    case 11: return (estrellas-(misiones.snapshotSemanal?misiones.snapshotSemanal.estrellas:0))>=1?1:0;
+    case 12: return multPasivo();
+    case 13: return (misiones.logros&&misiones.logros.vioRanking)?1:0; // clan aún no tiene UI en el juego
+    case 14: return racha>0?1:0;
+    default: return 0; } }
+
+// Recalcula `misiones` si cambió el día/semana natural (UTC), tomando una foto nueva de
+// progreso para escalar los objetivos recién asignados. Llamar al iniciar y al abrir el modal.
+function asegurarMisionesActualizadas(){
+  misiones = (misiones && typeof misiones==='object') ? misiones : {};
+  const hoy=fechaUTC(), semana=semanaUTC();
+  if(misiones.fecha!==hoy){ const {fuenteMision6}=idsMisionesDelDia(hoy);
+    misiones.fecha=hoy; misiones.snapshotDiario=statsAhora(fuenteMision6);
+    misiones.progresoDiario={ clicsGrifo:0, gananciaPorBar:{}, baresServidos:[], mejorasCompradas:0, gemasGanadas:0, cosmeticoComprado:false };
+    misiones.reclamadasDiarias=[]; }
+  if(misiones.semana!==semana){ misiones.semana=semana; misiones.snapshotSemanal=statsAhora(); misiones.reclamadasSemanales=[]; }
+  misiones.logros=(misiones.logros&&typeof misiones.logros==='object')?misiones.logros:{reclamados:[]};
+  if(!Array.isArray(misiones.logros.reclamados)) misiones.logros.reclamados=[];
+  if(!Array.isArray(misiones.reclamadasDiarias)) misiones.reclamadasDiarias=[];
+  if(!Array.isArray(misiones.reclamadasSemanales)) misiones.reclamadasSemanales=[]; }
+
+// Contadores en vivo: se alimentan desde las acciones del juego (servir, comprar, gemas...).
+function registrarProgresoServir(codBar, ganancia){ if(!misiones)return; const pd=misiones.progresoDiario;
+  pd.clicsGrifo=(pd.clicsGrifo||0)+1; pd.gananciaPorBar=pd.gananciaPorBar||{};
+  pd.gananciaPorBar[codBar]=(pd.gananciaPorBar[codBar]||0)+ganancia;
+  pd.baresServidos=pd.baresServidos||[]; if(!pd.baresServidos.includes(codBar)) pd.baresServidos.push(codBar); }
+function registrarProgresoMejora(){ if(!misiones)return;
+  misiones.progresoDiario.mejorasCompradas=(misiones.progresoDiario.mejorasCompradas||0)+1; }
+function registrarProgresoGemas(cant){ if(!misiones)return;
+  misiones.progresoDiario.gemasGanadas=(misiones.progresoDiario.gemasGanadas||0)+cant; }
+function registrarProgresoCosmetico(){ if(!misiones)return; misiones.progresoDiario.cosmeticoComprado=true; }
+function registrarVioRanking(){ if(!misiones)return; misiones.logros=misiones.logros||{reclamados:[]}; misiones.logros.vioRanking=true; }
+
+function formatoProgresoMision(id, progreso, objetivo){
+  if(id===12) return `×${progreso.toFixed(2)} / ×${objetivo.toFixed(2)}`;
+  if(id===4) return `${fmt(progreso)}/s / ${fmt(objetivo)}/s`;
+  if(id===2||id===9) return `${fmt(progreso)} / ${fmt(objetivo)}`;
+  return `${Math.floor(progreso)} / ${objetivo}`; }
+
+function filaMision(id, periodo, snapshot, reclamadasArr, fuenteMision6){
+  const {objetivo,recompensa}=objetivoYRecompensa(id, snapshot, {periodo});
+  const progreso=Math.min(objetivo, progresoDeMision(id, periodo, fuenteMision6));
+  const esLogro=(id===13||id===14);
+  const reclamada=esLogro ? misiones.logros.reclamados.includes(id) : reclamadasArr.includes(id);
+  const completada=progreso>=objetivo;
+  const pct=Math.round(100*Math.min(1, objetivo? progreso/objetivo : 1));
+  const textoRecompensa=recompensa.tipo==='euros' ? fmt(recompensa.cantidad)+'€' : '💎 '+recompensa.cantidad;
+  const accion=reclamada?`<button disabled>${L.misiones.reclamado}</button>`
+    : completada?`<button class="btnGema" onclick="reclamarMisionUI(${id},'${periodo}')">${L.misiones.reclamar}</button>`
+    : `<button disabled>${L.misiones.enCurso}</button>`;
+  return `<div class="fila" style="flex-direction:column;align-items:stretch;gap:var(--sp-2)">
+    <div style="display:flex;justify-content:space-between;gap:var(--sp-2)"><span class="txt">${textoDeMision(id,objetivo,{fuenteMision6})}</span><b>${textoRecompensa}</b></div>
+    <div class="progBarra"><div style="width:${pct}%"></div></div>
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <span style="color:var(--texto-atenuado)">${formatoProgresoMision(id,progreso,objetivo)}</span>${accion}
+    </div></div>`; }
+
+function renderMisiones(){
+  modalActivo=abrirMisiones;
+  asegurarMisionesActualizadas();
+  const {ids:idsDia, fuenteMision6}=idsMisionesDelDia(misiones.fecha);
+  const idsSemana=idsMisionesDeLaSemana(misiones.semana, misiones.snapshotSemanal.estrellas);
+  let h=`<div class="info">${L.misiones.intro}</div>`;
+  h+=`<div class="seccion">${L.misiones.hoy}</div>`+idsDia.map(id=>filaMision(id,'diaria',misiones.snapshotDiario,misiones.reclamadasDiarias,fuenteMision6)).join('');
+  h+=`<div class="seccion">${L.misiones.estaSemana}</div>`+idsSemana.map(id=>filaMision(id,'semanal',misiones.snapshotSemanal,misiones.reclamadasSemanales,fuenteMision6)).join('');
+  abrirModal(L.misiones.titulo, h); }
+function abrirMisiones(){ renderMisiones(); }
+async function reclamarMisionUI(id, periodo){
+  if(!token){ alert(L.misiones.necesitasSesion); return; }
+  try{ const r=await api('POST','/missions/claim', { state:serializarEstado(), id, periodo });
+    aplicarEstado(r.state); renderMisiones();
+  }catch(e){ alert(L.misiones.errorReclamo(e.message||L.misiones.intentalo)); } }
+
+/* --- Ranking: EN VIVO desde el backend, con demo local de reserva --- */
+const NOMBRES_BOT=['ElTabernero','LaBarraLoca','DonPincho','TapeoKing','ReyDeLaCaña',
+  'ElChiringuitero','SeñorVermut','LaTasca99','CañasYTapas','BaresManía'];
+function rankingDemo(){ modalActivo=rankingDemo; registrarVioRanking(); const mio=Math.floor(totalGanado);
+  function tabla(escala){ const arr=NOMBRES_BOT.map((n,i)=>({n, e:Math.floor(mio*escala*(1.7-i*0.14)+i*i*800+300)}));
+    arr.push({n:L.ranking.tu, e:mio, yo:true}); arr.sort((a,b)=>b.e-a.e);
+    return arr.slice(0,8).map((r,i)=>`<div class="fila" ${r.yo?'style="border-color:var(--oro)"':''}>
+      <span class="txt">${i+1}. ${r.n}</span><b>${fmt(r.e)} €</b></div>`).join(''); }
+  abrirModal(L.ranking.titulo,
+    `<div class="info">${L.ranking.demoAviso}</div>
+     <div class="seccion">${L.ranking.mundial}</div>${tabla(3.4)}<div class="seccion">📍 ${miPais()}</div>${tabla(1.5)}`); }
+async function abrirRanking(){ modalActivo=abrirRanking; registrarVioRanking(); abrirModal(L.ranking.titulo,`<div class="info">${L.ranking.cargando}</div>`);
+  try{
+    const [w,c] = await Promise.all([ api('GET','/leaderboard?scope=world&limit=10'),
+      api('GET',`/leaderboard?scope=country&country=${miPais()}&limit=10`) ]);
+    let me=null; if(token){ try{ me=await api('GET','/leaderboard/me'); }catch{} }
+    const fila=r=>`<div class="fila"><span class="txt">${r.rank}. ${r.name} <span style="color:var(--texto-atenuado)">${r.country||''}</span></span><b>${fmt(r.totalGanado)} €</b></div>`;
+    const vacia=`<div class="info">${L.ranking.sinJugadores}</div>`;
+    let h=`<div class="info">${L.ranking.enVivo}</div>`;
+    if(me) h+=`<div class="fila" style="border-color:var(--oro)"><span class="txt">${L.ranking.tu} · 🌍 #${me.world.rank} · ${miPais()} #${me.country.rank}</span><b>${fmt(me.world.totalGanado)} €</b></div>`;
+    h+=`<div class="seccion">${L.ranking.mundial}</div>`+(w.tabla.length?w.tabla.map(fila).join(''):vacia);
+    h+=`<div class="seccion">📍 ${miPais()}</div>`+(c.tabla.length?c.tabla.map(fila).join(''):vacia);
+    abrirModal(L.ranking.titulo, h);
+  }catch(e){ rankingDemo(); } }
+
+/* --- Login diario --- */
+function abrirDiario(){ modalActivo=abrirDiario; const d=DIARIO[racha%DIARIO.length];
+  let h=`<div class="info">${L.diario.racha(racha)}</div>
+    <div class="fila"><span class="ic">🎁</span><span class="txt">${L.diario.recompensaHoy(d.t)}</span>`;
+  h+= diarioHoy? `<button disabled>${L.diario.reclamado}</button>` : `<button class="btnGema" onclick="reclamarDiario()">${L.diario.reclamar}</button>`;
+  h+=`</div><div class="info">${L.diario.info}</div>`;
+  abrirModal(L.diario.titulo, h); }
+function reclamarDiario(){ if(diarioHoy)return; const d=DIARIO[racha%DIARIO.length];
+  if(d.eur) dinero+=d.eur; if(d.gem) gemas+=d.gem; diarioHoy=true; racha++; abrirDiario(); }
+
+/* --- Offline (máx 10 h) --- */
+document.addEventListener('visibilitychange', ()=>{
+  if(document.hidden){ ultimaActividad=Date.now();
+    // Recordatorio local "bote lleno" para cuando se cumpla el tope de 10 h (solo si el jugador
+    // activó los avisos en la Tienda y de verdad hay ingreso pasivo que acumular).
+    if(ingresosPorSeg()>0) Notificaciones.programarBoteLleno(L.notificaciones ?
+      {titulo:L.notificaciones.boteLlenoTitulo, cuerpo:L.notificaciones.boteLlenoCuerpo} :
+      {titulo:'Imperio de Bares', cuerpo:''}, CFG.balance.topeOfflineHoras*3600*1000);
+  }
+  else{ Notificaciones.cancelarBoteLleno(); const seg=(Date.now()-ultimaActividad)/1000;
+    if(seg>10){ const g=Math.floor(ingresosPorSeg()*Math.min(seg,CFG.balance.topeOfflineHoras*3600)*multPasivo());
+      if(g>0){ dinero+=g; totalGanado+=g; totalRun+=g; modalActivo=null; abrirModal(L.bienvenida.titulo,
+        `<div class="info">${L.bienvenida.info}</div>
+         <div class="fila"><span class="ic">💰</span><span class="txt">${L.bienvenida.hasGanado}</span><b>${fmt(g)} €</b></div>`); } }
+    ultimaActividad=Date.now(); } });
+
+/* ---------- HUD ---------- */
+function dibujarHUD(){ $('dinero').textContent=fmt(dinero); $('porSeg').textContent=fmt(ingresosPorSeg()*multTotal());
+  $('gemas').textContent=fmt(gemas); $('abiertos').textContent=Object.values(bares).filter(b=>b.abierto).length;
+  $('estrellas').textContent=estrellas; $('mult').textContent=multTotal().toFixed(2);
+  if(escena==='bar'){ const b=bares[barActual], bts=document.querySelectorAll('#mejoras button');
+    if(!b.abierto){ if(bts[0]) bts[0].disabled=dinero<b.traspaso; }
+    else b.ups.forEach((u,i)=>{ if(bts[i]) bts[i].disabled=dinero<costeActual(u); });
+    $('barRitmo').textContent=fmt(pasivoBar(b)*multTotal())+'/s'; } }
+$('btnTienda').onclick=abrirTienda; $('btnDiario').onclick=abrirDiario;
+$('btnRanking').onclick=abrirRanking; $('btnReforma').onclick=abrirReforma;
+$('btnMisiones').onclick=abrirMisiones;
+
+/* ---------- BACKEND (registro real, guardado en nube, ranking en vivo) ----------
+   API_BASE = tu PC ahora; cámbialo por tu dominio al desplegar.
+   Si NO hay servidor, todo degrada con elegancia y el juego sigue jugándose en local. */
+const API_BASE='http://localhost:3000/api';
+let token=null, online=false, autosaveTimer=null;
+const miPais=()=>{ const p=(navigator.language||'es').slice(-2).toUpperCase(); return /^[A-Z]{2}$/.test(p)?p:'ES'; };
+function lsGet(k){ try{ return localStorage.getItem(k); }catch{ return null; } }
+function lsSet(k,v){ try{ localStorage.setItem(k,v); }catch{} }
+async function api(method,path,body){
+  const ctrl=new AbortController(); const to=setTimeout(()=>ctrl.abort(),4000);
+  try{ const res=await fetch(API_BASE+path,{ method, signal:ctrl.signal,
+      headers:{'content-type':'application/json', ...(token?{authorization:'Bearer '+token}:{})},
+      body: body?JSON.stringify(body):undefined });
+    const data=await res.json().catch(()=>({}));
+    if(!res.ok) throw Object.assign(new Error(data.error||res.status),{status:res.status});
+    return data;
+  } finally { clearTimeout(to); }
+}
+
+/* ---------- CONFIG REMOTA (GET /api/config) ----------
+   Flags de features + balance servidos por el backend para poder cambiar comportamiento SIN
+   re-publicar la app (ver config/remota.json en el repo del backend). Estos DEFECTOS son los
+   valores "de fábrica": si el servidor no responde (offline, file://), el juego funciona igual
+   que siempre con ellos. OJO lógica duplicada: boostMult también está acotado en el servidor
+   (MULT_BOOST_MAX en src/lib/economySim.js) — si algún día se sube por config remota hay que
+   subir también ese tope, o el anti-cheat recortará los ingresos del boost. */
+const CFG={
+  flags:{ tutorialActivo:true, eventosActivos:true, anunciosActivos:true, notificacionesActivas:true },
+  balance:{ boostMult:2, boostMinutos:30, topeOfflineHoras:10 },
+};
+async function cargarConfigRemota(){
+  try{ const r=await api('GET','/config');
+    if(r&&r.flags) Object.assign(CFG.flags, r.flags);
+    if(r&&r.balance) Object.assign(CFG.balance, r.balance);
+    $('btnMisiones').style.display = CFG.flags.eventosActivos ? '' : 'none';
+  }catch{ /* sin servidor: valores de fábrica */ }
+}
+cargarConfigRemota();
+
+/* Serializar / aplicar partida (para nube y caché local).
+   `ts` = cuándo se tomó esta foto: el servidor lo usa SOLO para decidir entre preferencias que no
+   se pueden fusionar (nombre de un bar, tema/skin equipados) cuando dos dispositivos difieren —
+   ver "GUARDADO ROBUSTO" más abajo. El resto del progreso se fusiona siempre (máximo/unión), nunca
+   se pierde por un guardado viejo o repetido. */
+function serializarEstado(){ return { v:4, ts:Date.now(), dinero, gemas, estrellas, boostHasta, totalGanado, totalRun, racha,
+  skinActual, skins:[...skinsPropias], temas:[...temasPropios], misiones, tutorialHecho,
+  bares: DEF_BARES.map(b=>({ ab:b.abierto, tema:b.tema, nom:b.nombre, n:b.ups.map(u=>u.n) })) }; }
+function aplicarEstado(s){ if(!s||s.v!==4) return false;
+  dinero=s.dinero||0; gemas=s.gemas||0; estrellas=s.estrellas||0; boostHasta=s.boostHasta||0;
+  totalGanado=s.totalGanado||0; totalRun=s.totalRun||0; racha=s.racha||0; skinActual=s.skinActual||0;
+  skinsPropias.clear(); (s.skins||[0]).forEach(i=>skinsPropias.add(i));
+  temasPropios.clear(); (s.temas||[0]).forEach(i=>temasPropios.add(i));
+  misiones=s.misiones||null; tutorialHecho=!!s.tutorialHecho;
+  (s.bares||[]).forEach((bs,i)=>{ const b=DEF_BARES[i]; if(!b)return; b.abierto=!!bs.ab; b.tema=bs.tema||0;
+    if(bs.nom) b.nombre=bs.nom; (bs.n||[]).forEach((n,ui)=>{ if(b.ups[ui]) b.ups[ui].n=n; }); });
+  construirCacheCiudad(); // qué bares están abiertos pudo cambiar (carga inicial o fusión de otro dispositivo)
+  return true; }
+function cargarLocal(){ const c=lsGet('imperio_estado'); if(c){ try{ return aplicarEstado(JSON.parse(c)); }catch{} } return false; }
+
+/* ---------- GUARDADO ROBUSTO (multi-dispositivo / mala conexión) ----------
+   El servidor FUSIONA cada guardado con lo que ya tuviera (nunca sobrescribe sin más — ver
+   CLAUDE.md / src/lib/mergeEstado.js), así que reintentar un guardado, aunque llegue tarde o
+   se repita, es siempre seguro: no duplica nada y no puede borrar progreso de otro dispositivo.
+   Por eso la "cola" de pendientes es solo UN guardado (el más reciente): cada intento sustituye
+   al anterior porque el `state` ya es la foto completa de la partida, no un evento suelto. */
+const CLAVE_PENDIENTE='imperio_guardado_pendiente';
+function marcarPendiente(payload){ lsSet(CLAVE_PENDIENTE, JSON.stringify(payload)); }
+function limpiarPendiente(){ try{ localStorage.removeItem(CLAVE_PENDIENTE); }catch{} }
+function guardadoPendiente(){ const c=lsGet(CLAVE_PENDIENTE); if(!c) return null; try{ return JSON.parse(c); }catch{ return null; } }
+
+function guardarNube(){ lsSet('imperio_estado', JSON.stringify(serializarEstado()));   // caché local siempre
+  if(!token) return;
+  const payload = { state:serializarEstado(), totalGanado, country:miPais() };
+  marcarPendiente(payload); // se da por pendiente hasta que el servidor confirme
+  api('PUT','/save', payload).then(r=>{ online=true; limpiarPendiente();
+    if(r&&r.state) aplicarEstado(r.state); // recoge al momento lo fusionado desde otro dispositivo
+  }).catch(()=>{ online=false; /* se queda en localStorage, se reintenta al reconectar */ }); }
+
+async function reintentarGuardadoPendiente(){
+  const pendiente=guardadoPendiente(); if(!pendiente||!token) return;
+  try{ const r=await api('PUT','/save', pendiente); online=true; limpiarPendiente();
+    if(r&&r.state) aplicarEstado(r.state);
+  }catch{ online=false; } }
+addEventListener('online', ()=>{ online=true; reintentarGuardadoPendiente(); });
+addEventListener('offline', ()=>{ online=false; });
+
+function iniciarPartida(){ if(!autosaveTimer) autosaveTimer=setInterval(guardarNube, 45000); asegurarMisionesActualizadas();
+  reintentarGuardadoPendiente(); // por si quedó un guardado sin confirmar de una sesión anterior
+  // tutorialActivo = interruptor remoto de emergencia (config remota); no toca el diseño del
+  // tutorial (EN PAUSA, ver CLAUDE.md), solo permite no lanzarlo sin re-publicar.
+  if(!tutorialHecho && CFG.flags.tutorialActivo) mostrarPasoTutorial(1); else abrirDiario(); }
+
+/* Registro / login (misma cuenta desde varios dispositivos) */
+const reEmail=/^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+let modoLogin=false;
+function actualizarBtnEntrar(){
+  const emailOk=reEmail.test($('regEmail').value.trim());
+  const pass=$('regPassword').value;
+  const passOk = modoLogin ? pass.length>0 : pass.length>=8;
+  $('btnEntrar').disabled=!(emailOk&&passOk);
+}
+function actualizarModoUI(){
+  $('regIntro').textContent = modoLogin ? L.registro.introLogin : L.registro.introRegistro;
+  $('regAdsLabel').style.display = modoLogin ? 'none' : 'flex';
+  $('regPolicyInfo').style.display = modoLogin ? 'none' : 'block';
+  $('regPassword').placeholder = modoLogin ? L.registro.placeholderPasswordActual : L.registro.placeholderPasswordNueva;
+  $('regPassword').autocomplete = modoLogin ? 'current-password' : 'new-password';
+  $('btnEntrar').textContent = modoLogin ? L.registro.btnEntrar : L.registro.btnCrear;
+  $('btnToggleModo').textContent = modoLogin ? L.registro.aRegistro : L.registro.aIniciarSesion;
+  $('regError').style.display='none';
+  actualizarBtnEntrar();
+}
+$('regEmail').addEventListener('input', actualizarBtnEntrar);
+$('regPassword').addEventListener('input', actualizarBtnEntrar);
+$('btnToggleModo').onclick=()=>{ modoLogin=!modoLogin; actualizarModoUI(); };
+$('btnEntrar').onclick=async()=>{
+  const email=$('regEmail').value.trim(), password=$('regPassword').value;
+  if(!reEmail.test(email))return;
+  const btn=$('btnEntrar'); btn.disabled=true; const textoOrig=btn.textContent;
+  btn.textContent=modoLogin?L.registro.btnEntrando:L.registro.btnCreando; $('regError').style.display='none';
+  try{
+    const r = modoLogin
+      ? await api('POST','/login',{ email, password })
+      : await api('POST','/register',{ email, password, adsConsent:$('regAds').checked, name:'Hostelero', country:miPais() });
+    token=r.token; lsSet('imperio_token', token);
+    cuenta={ email, ads:$('regAds').checked, ts:Date.now() };
+    let aplicado=false;
+    try{ const s=await api('GET','/save'); if(s&&s.state) aplicado=aplicarEstado(s.state); }catch{}
+    online=true;
+    if(!aplicado) cargarLocal();
+    $('registro').style.display='none'; iniciarPartida();
+  }catch(e){
+    if(e.status===400||e.status===401||e.status===409){
+      $('regError').textContent = e.status===409 ? L.registro.errorDuplicado
+        : e.status===401 ? L.registro.errorCredenciales
+        : L.registro.errorValidacion;
+      $('regError').style.display='block'; btn.disabled=false; btn.textContent=textoOrig; return;
+    }
+    // sin servidor / sin red: seguimos jugando en local para no bloquear la partida
+    online=false; cargarLocal(); $('registro').style.display='none'; iniciarPartida();
+  }
+  btn.textContent=textoOrig;
+};
+
+/* Auto-login si ya hay token guardado en este dispositivo (no vuelve a pedir email) */
+(async()=>{ const t=lsGet('imperio_token'); if(!t) return; token=t; let aplicado=false;
+  try{ const s=await api('GET','/save'); if(s&&s.state) aplicado=aplicarEstado(s.state); online=true; }catch{ online=false; }
+  if(!aplicado) cargarLocal();
+  $('registro').style.display='none'; iniciarPartida(); })();
+
+/* Guardar también al ocultar la pestaña */
+addEventListener('visibilitychange', ()=>{ if(document.hidden) guardarNube(); });
+
+/* ---------- RESPONSIVE: encajar #juego (ancho Y alto) en cualquier ventana ----------
+   El ancho ya lo resuelve el CSS (width:min(96vw,600px)); esto es la red de seguridad para
+   el ALTO: en ventanas bajas (móvil en horizontal, ventana de escritorio poco alta...) el HUD
+   y el mando podían quedar cortados sin poder hacer scroll. Se mide el tamaño NATURAL de
+   #juego (sin transform) y se aplica un único scale() que lo encoge lo justo para que quepa
+   entero, sin deformar el pixel art (todo se escala igual, no cada pieza por separado). */
+function ajustarEscalaJuego(){
+  const juego=$('juego'); if(!juego) return;
+  juego.style.transform='none'; // para medir el tamaño natural, no el ya escalado
+  const r=juego.getBoundingClientRect(); if(r.width<1||r.height<1) return;
+  const margen=10;
+  const escala=Math.min(
+    (window.innerWidth-margen)/r.width,
+    (window.innerHeight-margen)/r.height,
+    1); // nunca agranda más allá del diseño (min(96vw,600px) ya pone el techo de ancho)
+  juego.style.transform = escala<0.999 ? `scale(${escala})` : 'none';
+}
+addEventListener('resize', ajustarEscalaJuego);
+addEventListener('orientationchange', ()=>setTimeout(ajustarEscalaJuego,50));
+ajustarEscalaJuego();
+addEventListener('load', ()=>setTimeout(ajustarEscalaJuego,150)); // por si la fuente tarda en cargar y mueve el layout
+
+// Aplica el idioma detectado/guardado a la pantalla de registro antes de que el jugador vea nada
+// (todo lo demás — modales, tutorial, panel de bar — ya sale en el idioma correcto porque tira
+// siempre de `L`, no hace falta "traducir" nada más al vuelo).
+document.documentElement.lang=idiomaActual;
+actualizarTextosEstaticos();
+
+/* ---------- PWA (instalación + service worker) ----------
+   - El SW solo se registra bajo http/https: abrir el HTML con doble clic (file://) sigue
+     funcionando exactamente igual que siempre, sin SW ni caché.
+   - `beforeinstallprompt` (Chrome/Edge/Android): guardamos el evento y ofrecemos "Instalar"
+     en la Tienda. En iOS/Safari no existe: allí se instala desde Compartir → "Añadir a
+     pantalla de inicio" (documentado en EMPAQUETADO.md). */
+let promptInstalacion=null;
+addEventListener('beforeinstallprompt', e=>{ e.preventDefault(); promptInstalacion=e;
+  if(modalActivo===abrirTienda) abrirTienda(); }); // si la Tienda está abierta, que aparezca la fila
+function instalarApp(){ if(!promptInstalacion)return; const p=promptInstalacion;
+  p.prompt(); p.userChoice.finally(()=>{ promptInstalacion=null; if(modalActivo===abrirTienda) abrirTienda(); }); }
+async function activarNotificaciones(){ await Notificaciones.pedirPermiso(); abrirTienda(); }
+if(location.protocol.startsWith('http') && 'serviceWorker' in navigator)
+  addEventListener('load', ()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+
+/* ---------- BUCLE ---------- */
+let ultimo=performance.now();
+function bucle(ahora){ const dt=Math.min(ahora-ultimo,50); ultimo=ahora; tickEconomia(dt);
+  reloj+=dt*cicloVelocidad;
+  if(escena==='mundo'){ intentarPaso(); actualizarPaso(dt); dibujarMundo(dt); } dibujarHUD();
+  requestAnimationFrame(bucle); }
+requestAnimationFrame(bucle);
+
+/* 💾 GUARDADO (al alojar la app, con localStorage): dinero, gemas, estrellas, totalGanado,
+   bares (abierto + niveles), skins/temas, racha, cuenta{email,ads}, ultimaActividad. */
+</script>
+</body>
+</html>

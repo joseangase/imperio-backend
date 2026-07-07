@@ -1,0 +1,19 @@
+{
+  "name": "imperio-de-bares-app",
+  "version": "1.0.0",
+  "description": "Envoltorio nativo (Capacitor) del juego web de ../web. Ver EMPAQUETADO.md.",
+  "scripts": {
+    "sincronizar": "node sincronizar-web.mjs && npx cap sync"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@capacitor/android": "^8.4.1",
+    "@capacitor/cli": "^8.4.1",
+    "@capacitor/core": "^8.4.1",
+    "@capacitor/ios": "^8.4.1"
+  },
+  "private": true
+}
