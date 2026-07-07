@@ -1044,12 +1044,12 @@ async function seccionClanHtml(){
 }
 async function aportarClanUI(){ const v=parseInt($('clanAporte').value,10); if(!(v>0))return;
   try{ const r=await api('POST','/clans/aportar',{cantidad:v});
-    if(r.state) dinero=Math.max(0,Number(r.state.dinero)||0); // el servidor ya cobró el aporte
-  }catch{} abrirRanking(); }
+    if(r.state){ dinero=Math.max(0,Number(r.state.dinero)||0); Juego.evento('moneda'); } // el servidor ya cobró el aporte
+  }catch{ Juego.evento('error'); } abrirRanking(); }
 async function reclamarSemanalClanUI(){
   try{ const r=await api('POST','/clans/recompensa-semanal');
-    if(r.state){ gemas=Math.max(0,Number(r.state.gemas)||0); registrarProgresoGemas(r.gemas||0); }
-  }catch{} abrirRanking(); }
+    if(r.state){ gemas=Math.max(0,Number(r.state.gemas)||0); registrarProgresoGemas(r.gemas||0); Juego.evento('pedido_ok'); }
+  }catch{ Juego.evento('error'); } abrirRanking(); }
 async function crearClanUI(){ const n=$('clanNombre').value.trim(); if(n.length<3)return;
   try{ await api('POST','/clans',{name:n}); }catch{} abrirRanking(); }
 async function unirseClanUI(id){ try{ await api('POST',`/clans/${id}/join`); }catch{} abrirRanking(); }
@@ -1257,8 +1257,8 @@ async function reclamarNivelPase(nivel,via){
     if(rec.tipo==='gemas') gemas+=rec.cantidad;
     else if(rec.tipo==='skin') skinsPropias.add(rec.id);
     else if(rec.tipo==='tema') temasPropios.add(rec.id);
-    abrirPase(); }
-  catch{ abrirPase(); mostrarErrorPase(); } }
+    Juego.evento('pase_nivel'); abrirPase(); }
+  catch{ Juego.evento('error'); abrirPase(); mostrarErrorPase(); } }
 async function comprarPasePremium(){
   const c=await Monetizacion.comprar('pase_premium'); if(!c.ok) return;
   try{ const r=await api('POST','/pase/premium'); paseCliente=r.pase; abrirPase(); }
@@ -1639,8 +1639,9 @@ async function abrirCandidatos(){ modalActivo=abrirCandidatos;
 
 async function ficharCandidato(idx){
   try{ const r=await api('POST','/personal/fichar',{idx});
-    if(r.state){ aplicarEstado(r.state); registrarProgresoFichaje(); } }
-  catch(e){ /* sin red o sin dinero/hueco: el modal se repinta con la verdad */ }
+    if(r.state){ aplicarEstado(r.state); registrarProgresoFichaje(); Juego.evento('mejora'); }
+    else Juego.evento('error'); }
+  catch(e){ Juego.evento('error'); /* sin red o sin dinero/hueco: el modal se repinta con la verdad */ }
   abrirCandidatos(); }
 function registrarProgresoFichaje(){ if(misiones&&misiones.progresoDiario)
   misiones.progresoDiario.fichajesHoy=(misiones.progresoDiario.fichajesHoy||0)+0; } // el servidor ya lo contó; el espejo llega en r.state
@@ -1660,6 +1661,7 @@ function refrescarPunta(){
   if(p && (!puntaActual || puntaActual.slot!==p.slot)){       // arranca una ráfaga nueva
     pedidoProgreso=0; pedidoReclamado=false;
     pedidoObjetivo=p.pedido ? Economia.objetivoPedido(p.pedido, serializarEstado(), p.barIdx) : null;
+    Juego.evento('punta_on'); // aviso sonoro (la vibración sigue atada al permiso de recordatorios)
     if(Notificaciones.activadas() && navigator.vibrate) try{ navigator.vibrate(80); }catch{}
   }
   if(!p && puntaActual){ pedidoObjetivo=null; }               // termina
@@ -1685,7 +1687,8 @@ function progresoPedido(barIdx, tipo, cantidad){   // lo llaman el clic de servi
 async function reclamarPedido(){
   if(pedidoReclamado) return; pedidoReclamado=true;
   try{ const r=await api('POST','/pedidos/reclamar',{slot:puntaActual.slot});
-    if(r.state) aplicarEstado(r.state);            // premio server-side: €, gema, XP, contador misión 16
+    if(r.state){ aplicarEstado(r.state);           // premio server-side: €, gema, XP, contador misión 16
+      const pos=posEnJuice($('puntaBanner')); Juego.evento('pedido_ok',{x:pos.x,y:pos.y}); }
   }catch{ /* forzada con _forzarPunta o sin red: el servidor manda (documentado) */ }
 }
 /* Debug (HANDOFF): fuerza una ráfaga visual YA en el bar 0 (el reclamo del pedido forzado lo
@@ -1736,6 +1739,7 @@ async function chequearRecetas(){ // detecta condiciones cumplidas y pide el sel
 function mostrarToastReceta(receta, coleccion){
   const el=$('puntaBanner'); el.style.display='';
   el.innerHTML=L.recetario.toast(receta.nombre)+(coleccion?('<br>'+L.recetario.coleccionHecha(L.recetario.colecciones[coleccion])):'');
+  Juego.evento(coleccion?'coleccion':'receta'); // colección completa = celebración con confeti
   setTimeout(()=>{ ultimoSegPunta=0; refrescarPunta(); }, 4000); // a los 4s el banner vuelve a su vida normal
   if(coleccion) setTimeout(()=>abrirRecetario(), 800);          // celebración: abre el libro
 }
@@ -1763,9 +1767,9 @@ function pintarBannerVisita(){ const el=$('visitaBanner'); if(!modoVisita){el.st
     <button onclick="salirVisita()">↩ ${L.visita.volver}</button>`;
   el.style.display=''; }
 async function darLike(){ try{ const r=await api('POST','/visita/'+visitaId+'/like');
-  visitaDatos.yaMeGusta=true; visitaDatos.likes=r.likes; pintarBannerVisita(); }catch{} }
+  visitaDatos.yaMeGusta=true; visitaDatos.likes=r.likes; Juego.evento('ui'); pintarBannerVisita(); }catch{} }
 async function darPropina(){ try{ const r=await api('POST','/visita/'+visitaId+'/propina');
-  visitaDatos.yaPropinaHoy=true; if(r.state) gemas=Math.max(0,Number(r.state.gemas)||0); pintarBannerVisita(); }catch{ visitaDatos.yaPropinaHoy=true; pintarBannerVisita(); } }
+  visitaDatos.yaPropinaHoy=true; if(r.state){ gemas=Math.max(0,Number(r.state.gemas)||0); Juego.evento('propina'); } pintarBannerVisita(); }catch{ visitaDatos.yaPropinaHoy=true; pintarBannerVisita(); } }
 function salirVisita(){ if(!modoVisita)return;
   modoVisita=false; $('visitaBanner').style.display='none';
   visitaSnapshot.bares.forEach((bv,i)=>{ const b=DEF_BARES[i]; b.abierto=bv.ab; b.tema=bv.tema; b.nombre=bv.nom; });
