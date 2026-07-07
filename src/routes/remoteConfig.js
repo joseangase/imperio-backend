@@ -17,6 +17,10 @@ const DEFECTOS = {
     eventosActivos: true,      // misiones diarias/semanales
     anunciosActivos: true,     // filas de anuncio recompensado en la Tienda (gemas y boost)
     notificacionesActivas: true, // sección de recordatorios en la Tienda
+    // Autoridad económica del SERVIDOR ('off'|'shadow'|'enforce'): la lee src/lib/autoridad.js
+    // (no el juego). En caliente: cambiarla aquí aplica al siguiente guardado. Ver
+    // ARQUITECTURA-BACKEND.md §3 — el paso a 'enforce' lo decide el dueño.
+    autoridadEconomia: 'shadow',
   },
   balance: {
     boostMult: 2,              // multiplicador del boost por anuncio (economySim: MULT_BOOST_MAX)

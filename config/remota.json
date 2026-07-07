@@ -4,7 +4,8 @@
     "tutorialActivo": true,
     "eventosActivos": true,
     "anunciosActivos": true,
-    "notificacionesActivas": true
+    "notificacionesActivas": true,
+    "autoridadEconomia": "shadow"
   },
   "balance": {
     "boostMult": 2,

@@ -10,7 +10,8 @@
   "scripts": {
     "start": "node --experimental-sqlite src/server.js",
     "dev": "node --experimental-sqlite --watch src/server.js",
-    "smoke": "node --experimental-sqlite test/smoke.mjs && node test/ciudad.mjs"
+    "smoke": "node --experimental-sqlite test/smoke.mjs && node test/ciudad.mjs",
+    "metricas": "node --experimental-sqlite scripts/metricas.mjs"
   },
   "license": "MIT",
   "dependencies": {

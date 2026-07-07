@@ -50,6 +50,35 @@ export function migrate(db) {
     CREATE INDEX IF NOT EXISTS idx_players_country ON players(country);
     CREATE INDEX IF NOT EXISTS idx_players_clan    ON players(clan_id);
     CREATE INDEX IF NOT EXISTS idx_tokens_player   ON tokens(player_id);
+    -- Autoridad económica (ARQUITECTURA-BACKEND.md §3): cada vez que el aumento de totalGanado
+    -- que manda un cliente supera la cota REFINADA del servidor se apunta aquí (en shadow para
+    -- que el dueño valide el modelo; en enforce, además, aplicado=1 = se recortó de verdad).
+    CREATE TABLE IF NOT EXISTS discrepancias (
+      id                INTEGER PRIMARY KEY AUTOINCREMENT,
+      player_id         TEXT NOT NULL,
+      ts                INTEGER NOT NULL,
+      dt_seg            REAL NOT NULL,
+      aumento_cliente   REAL NOT NULL,
+      aumento_plausible REAL NOT NULL,
+      ratio             REAL NOT NULL,
+      modo              TEXT NOT NULL,
+      aplicado          INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_discrepancias_player ON discrepancias(player_id);
+    -- Reset de contraseña: se guarda el HASH del token (nunca el token), un solo uso, caduca.
+    CREATE TABLE IF NOT EXISTS password_resets (
+      token_hash TEXT PRIMARY KEY,
+      player_id  TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+      expira     INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    -- Observabilidad mínima: contadores diarios (guardados, discrepancias, errores 5xx...).
+    CREATE TABLE IF NOT EXISTS metricas_eventos (
+      dia  TEXT NOT NULL,
+      tipo TEXT NOT NULL,
+      n    INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (dia, tipo)
+    );
   `);
   // Migración suave para BDs ya existentes creadas antes de añadir password_hash.
   const cols = db.prepare("PRAGMA table_info(players)").all();
@@ -126,4 +155,37 @@ export const q = (db) => ({
     SELECT c.id, c.name, c.tag, COUNT(p.id) AS miembros, COALESCE(SUM(p.total_ganado),0) AS total
     FROM clans c LEFT JOIN players p ON p.clan_id = c.id
     GROUP BY c.id ORDER BY total DESC LIMIT ?`).all(limit),
+
+  // ---- Autoridad económica: registro de discrepancias (ver ARQUITECTURA-BACKEND.md §3) ----
+  registrarDiscrepancia({ playerId, dtSeg, aumentoCliente, aumentoPlausible, ratio, modo, aplicado }) {
+    db.prepare(`INSERT INTO discrepancias (player_id,ts,dt_seg,aumento_cliente,aumento_plausible,ratio,modo,aplicado)
+                VALUES (?,?,?,?,?,?,?,?)`)
+      .run(playerId, Date.now(), dtSeg, aumentoCliente, aumentoPlausible, Math.min(ratio, 1e9), modo, aplicado ? 1 : 0);
+  },
+  discrepanciasDe: (playerId) => db.prepare('SELECT * FROM discrepancias WHERE player_id=? ORDER BY ts DESC').all(playerId),
+
+  // ---- Reset de contraseña (token de un solo uso, guardado por hash) ----
+  crearResetPassword: (tokenHash, playerId, expira) =>
+    db.prepare('INSERT INTO password_resets (token_hash,player_id,expira,created_at) VALUES (?,?,?,?)')
+      .run(tokenHash, playerId, expira, Date.now()),
+  getResetPassword: (tokenHash) => db.prepare('SELECT * FROM password_resets WHERE token_hash=?').get(tokenHash),
+  borrarResetsDe: (playerId) => db.prepare('DELETE FROM password_resets WHERE player_id=?').run(playerId),
+  setPasswordHash: (playerId, hash) =>
+    db.prepare('UPDATE players SET password_hash=?, updated_at=updated_at WHERE id=?').run(hash, playerId),
+  revocarTokensDe: (playerId) => db.prepare('DELETE FROM tokens WHERE player_id=?').run(playerId),
+
+  // ---- Observabilidad mínima (contadores diarios; los lee scripts/metricas.mjs) ----
+  contarEvento(tipo) {
+    const dia = new Date().toISOString().slice(0, 10);
+    db.prepare(`INSERT INTO metricas_eventos (dia,tipo,n) VALUES (?,?,1)
+                ON CONFLICT(dia,tipo) DO UPDATE SET n = n + 1`).run(dia, tipo);
+  },
+
+  // Transacción síncrona (node:sqlite es síncrono): BEGIN IMMEDIATE toma el lock de escritura
+  // desde el principio — cinturón y tirantes para el ciclo leer-fusionar-escribir de /save.
+  enTransaccion(fn) {
+    db.exec('BEGIN IMMEDIATE');
+    try { const r = fn(); db.exec('COMMIT'); return r; }
+    catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
+  },
 });

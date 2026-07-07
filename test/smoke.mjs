@@ -4,7 +4,11 @@ import { createApp } from '../src/server.js';
 import { idsMisionesDelDia, fechaUTC, asegurarMisionesActualizadas, misionesActivas } from '../src/lib/missions.js';
 
 const db = migrate(openDb(':memory:'));
-const server = createApp(db).listen(0);
+// Mailer capturador: el transporte de email es inyectable (src/lib/mailer.js); aquí guardamos el
+// último email "enviado" para poder leer el código de recuperación en las pruebas.
+const emails = [];
+const mailerCaptura = { async enviar(m) { emails.push(m); } };
+const server = createApp(db, { mailer: mailerCaptura }).listen(0);
 const base = `http://localhost:${server.address().port}/api`;
 
 const call = async (method, path, { token, body } = {}) => {
@@ -100,6 +104,58 @@ try {
   ok(saveSegundo.data.flag === 'recortado_por_economia' && saveSegundo.data.totalGanado > 5_000 && saveSegundo.data.totalGanado < 5_200,
     'el margen del primer guardado no se repite: el segundo salto grande sí se recorta');
 
+  // ---- AUTORIDAD ECONÓMICA off/shadow/enforce (ARQUITECTURA-BACKEND.md §3) ----
+  // Escenario que la cota legacy NO pilla: un mes sin abrir el juego y el cliente reclama el
+  // ingreso pasivo del mes ENTERO (la legacy asume ingreso continuo, así que lo permite; el
+  // juego real solo habría dado el tope offline de 10 h + una sesión).
+  const V = await call('POST', '/register', { body: { email: 'vera@bar.fr', password: 'autoridad1', name: 'Vera', country: 'FR' } });
+  const estadoVera = estadoConBar0([0, 10, 0, 0, 0, 0, 0]); // Estanco nv.10, tier 1 → 10 €/s pasivos
+  await call('PUT', '/save', { token: V.data.token, body: { state: estadoVera, totalGanado: 1000 } }); // 1º guardado (gracia, no se juzga)
+  const discrepanciasVera = () => db.prepare('SELECT * FROM discrepancias WHERE player_id=? ORDER BY id').all(V.data.playerId);
+  ok(discrepanciasVera().length === 0, 'autoridad: el primer guardado (gracia) no genera discrepancia');
+
+  const MES = 30 * 24 * 3600, RECLAMO_MES = 10 * MES; // todo el mes de pasivo, sin boost
+  backdatar(V.data.playerId, MES);
+  const saveShadow = await call('PUT', '/save', { token: V.data.token, body: { state: estadoVera, totalGanado: 1000 + RECLAMO_MES } });
+  ok(saveShadow.data.totalGanado === 1000 + RECLAMO_MES && saveShadow.data.flag === null,
+    'modo SHADOW (defecto): NO recorta ni marca nada — el jugador no nota ningún cambio');
+  ok(discrepanciasVera().length === 1 && discrepanciasVera()[0].modo === 'shadow' && discrepanciasVera()[0].aplicado === 0,
+    'modo SHADOW: la discrepancia queda registrada (sin aplicar) para que el dueño la revise');
+  ok(discrepanciasVera()[0].ratio > 5,
+    'modo SHADOW: el ratio registrado refleja el tamaño del exceso (reclama >5× lo plausible)');
+
+  process.env.AUTORIDAD_ECONOMIA = 'off';
+  backdatar(V.data.playerId, MES);
+  const saveOff = await call('PUT', '/save', { token: V.data.token, body: { state: estadoVera, totalGanado: 1000 + 2 * RECLAMO_MES } });
+  ok(saveOff.data.ok && discrepanciasVera().length === 1,
+    'modo OFF (rollback): el recálculo refinado ni se ejecuta — no se registra discrepancia nueva');
+
+  process.env.AUTORIDAD_ECONOMIA = 'enforce';
+  backdatar(V.data.playerId, MES);
+  const antesEnforce = saveOff.data.totalGanado;
+  const saveEnforce = await call('PUT', '/save', { token: V.data.token, body: { state: estadoVera, totalGanado: antesEnforce + RECLAMO_MES } });
+  ok(saveEnforce.data.flag === 'recortado_por_autoridad' && saveEnforce.data.totalGanado < antesEnforce + RECLAMO_MES,
+    'modo ENFORCE: el cálculo del servidor manda — recorta el reclamo imposible');
+  ok(saveEnforce.data.totalGanado >= antesEnforce + 1_800_000 && saveEnforce.data.totalGanado <= antesEnforce + 1_900_000,
+    'modo ENFORCE: el recorte deja exactamente lo plausible (sesión 8h con clics+boost + 10h offline de pasivo)');
+  const ultimaDisc = discrepanciasVera().at(-1);
+  ok(ultimaDisc.modo === 'enforce' && ultimaDisc.aplicado === 1,
+    'modo ENFORCE: la discrepancia queda registrada como APLICADA');
+  delete process.env.AUTORIDAD_ECONOMIA; // volver al defecto (shadow) para el resto de pruebas
+
+  // Guardado legítimo bajo shadow: 2 h jugando de verdad → ni discrepancia ni recorte.
+  const nDiscAntes = discrepanciasVera().length;
+  backdatar(V.data.playerId, 7200);
+  const saveLegit = await call('PUT', '/save', { token: V.data.token,
+    body: { state: estadoVera, totalGanado: saveEnforce.data.totalGanado + 7200 * 10 } });
+  ok(saveLegit.data.flag === null && discrepanciasVera().length === nDiscAntes,
+    'autoridad: un guardado legítimo (2h de pasivo real) no genera discrepancia ni recorte');
+  // Vera acumuló totales enormes para estas pruebas: se borra (RGPD) para no descolocar el
+  // ranking de las pruebas siguientes. Sus discrepancias registradas sobreviven (auditoría).
+  await call('DELETE', '/account', { token: V.data.token });
+  ok(discrepanciasVera().length === nDiscAntes,
+    'las discrepancias registradas sobreviven al borrado de la cuenta (auditoría)');
+
   // Multi-dispositivo: el token de /login (loginOk) es "otro dispositivo" con el mismo email;
   // debe ver la misma partida que Ana guardó con su token de registro (tA).
   const loadOtroDispositivo = await call('GET', '/save', { token: loginOk.data.token });
@@ -176,10 +232,84 @@ try {
   ok(saveMovilViejoMapa.data.state.mapa.marca === 'mapa-del-pc',
     'fusión: reenviar un guardado viejo con mapa antiguo NO pisa el mapa más reciente');
 
-  // Y lo mismo se ve al cargar desde cualquiera de los dos dispositivos.
+  // Y lo mismo se ve al cargar desde cualquiera de los dos dispositivos (ANTES del reset de
+  // contraseña de abajo, que revoca los tokens de Uma a propósito).
   const loadFinalMovil = await call('GET', '/save', { token: tMovil });
   ok(loadFinalMovil.data.state.gemas === 80 && loadFinalMovil.data.state.bares[0].n[2] === 20,
     'el estado fusionado final se ve igual de completo desde el móvil');
+
+  // ---- Recuperación de contraseña (token de un solo uso + caducidad + revocación de sesiones) ----
+  const rOlvidada = await call('POST', '/password/olvidada', { body: { email: 'uma@bar.it' } });
+  ok(rOlvidada.status === 200 && emails.length === 1 && emails[0].para === 'uma@bar.it',
+    'password olvidada: genera el email de recuperación (transporte inyectado, nada se envía de verdad)');
+  const rFantasma = await call('POST', '/password/olvidada', { body: { email: 'noexiste@bar.xx' } });
+  ok(rFantasma.status === 200 && emails.length === 1,
+    'password olvidada: responde 200 también para emails NO registrados (no revela quién existe) y no manda nada');
+  const codigo = emails[0].texto.match(/[0-9a-f]{64}/)[0];
+  ok((await call('POST', '/password/restablecer', { body: { token: codigo, password: 'corta' } })).status === 400,
+    'restablecer: rechaza una contraseña nueva inválida sin quemar el código');
+  ok((await call('POST', '/password/restablecer', { body: { token: 'f'.repeat(64), password: 'nuevaclave99' } })).status === 400,
+    'restablecer: rechaza un código inexistente');
+  const rCambio = await call('POST', '/password/restablecer', { body: { token: codigo, password: 'nuevaclave99' } });
+  ok(rCambio.status === 200, 'restablecer: cambia la contraseña con el código correcto');
+  ok((await call('POST', '/password/restablecer', { body: { token: codigo, password: 'otramas1234' } })).status === 400,
+    'restablecer: el código es de UN SOLO USO (el segundo canje falla)');
+  ok((await call('POST', '/login', { body: { email: 'uma@bar.it', password: 'dosmoviles1' } })).status === 401,
+    'la contraseña antigua deja de valer');
+  const loginNuevo = await call('POST', '/login', { body: { email: 'uma@bar.it', password: 'nuevaclave99' } });
+  ok(loginNuevo.status === 200, 'la contraseña nueva funciona');
+  ok((await call('GET', '/me', { token: tMovil })).status === 401,
+    'restablecer REVOCA las sesiones antiguas (el token del móvil ya no vale: sesión robada = fuera)');
+  ok((await call('GET', '/me', { token: loginNuevo.data.token })).status === 200,
+    'la sesión nueva tras el cambio de contraseña funciona con la misma partida');
+  // Código caducado: se fabrica uno y se retrasa su expiración por debajo de ahora.
+  await call('POST', '/password/olvidada', { body: { email: 'uma@bar.it' } });
+  const codigoCaducado = emails.at(-1).texto.match(/[0-9a-f]{64}/)[0];
+  db.prepare('UPDATE password_resets SET expira=? WHERE player_id=?').run(Date.now() - 1000, U.data.playerId);
+  ok((await call('POST', '/password/restablecer', { body: { token: codigoCaducado, password: 'dagarratela1' } })).status === 400,
+    'restablecer: un código caducado (30 min) no vale');
+
+  // ---- Rate limit de endpoints sensibles: app aparte con límite minúsculo (3/ventana) ----
+  const dbRL = migrate(openDb(':memory:'));
+  const serverRL = createApp(dbRL, { mailer: mailerCaptura, config: { rateAuthMax: 3 } }).listen(0);
+  const baseRL = `http://localhost:${serverRL.address().port}/api`;
+  let ultimo429 = 0;
+  for (let i = 0; i < 5; i++) {
+    const rr = await fetch(baseRL + '/login', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'x@y.zz', password: 'loquesea123' }) });
+    ultimo429 = rr.status;
+  }
+  ok(ultimo429 === 429, 'rate limit de auth: martillear /login acaba en 429 (fuerza bruta frenada)');
+  serverRL.close();
+
+  // ---- Concurrencia: dos dispositivos guardan A LA VEZ (Promise.all) ----
+  // El ciclo leer-fusionar-escribir de /save va en transacción (BEGIN IMMEDIATE) y la fusión es
+  // por máximo/unión: pase lo que pase con el orden, no puede perderse ni duplicarse progreso.
+  const W = await call('POST', '/register', { body: { email: 'wil@bar.pt', password: 'concurrente1', name: 'Wil', country: 'PT' } });
+  const tW2 = (await call('POST', '/login', { body: { email: 'wil@bar.pt', password: 'concurrente1' } })).data.token;
+  await call('PUT', '/save', { token: W.data.token, body: { state: { gemas: 5, ts: 1, bares: [{ ab: true, n: [1, 0, 0, 0, 0, 0, 0] }] }, totalGanado: 100 } });
+  backdatar(W.data.playerId, 3600);
+  const estadoDispA = { gemas: 30, ts: 100, bares: [{ ab: true, n: [5, 0, 0, 0, 0, 0, 0], nom: 'Bar de A' }] };
+  const estadoDispB = { gemas: 40, ts: 200, bares: [{ ab: true, n: [1, 0, 7, 0, 0, 0, 0], nom: 'Bar de B' }] };
+  const [simA, simB] = await Promise.all([
+    call('PUT', '/save', { token: W.data.token, body: { state: estadoDispA, totalGanado: 150 } }),
+    call('PUT', '/save', { token: tW2, body: { state: estadoDispB, totalGanado: 160 } }),
+  ]);
+  ok(simA.status === 200 && simB.status === 200, 'concurrencia: los dos guardados simultáneos responden 200');
+  const trasSim = (await call('GET', '/save', { token: W.data.token })).data;
+  ok(trasSim.state.gemas === 40 && trasSim.state.bares[0].n[0] === 5 && trasSim.state.bares[0].n[2] === 7,
+    'concurrencia: no se pierde nada — el estado final tiene el máximo/unión de AMBOS dispositivos');
+  ok(trasSim.state.bares[0].nom === 'Bar de B' && trasSim.totalGanado === 160,
+    'concurrencia: preferencia por ts más reciente y totalGanado = el mayor legítimo, sin duplicar');
+  // Anti-replay: reenviar el MISMO guardado dos veces a la vez no duplica nada (fusión idempotente).
+  backdatar(W.data.playerId, 3600);
+  await Promise.all([
+    call('PUT', '/save', { token: W.data.token, body: { state: estadoDispB, totalGanado: 160 } }),
+    call('PUT', '/save', { token: W.data.token, body: { state: estadoDispB, totalGanado: 160 } }),
+  ]);
+  const trasReplay = (await call('GET', '/save', { token: W.data.token })).data;
+  ok(trasReplay.state.gemas === 40 && trasReplay.totalGanado === 160 && trasReplay.state.bares[0].n[0] === 5,
+    'anti-replay: reenviar el mismo guardado (incluso en paralelo) no cambia NADA — fusión idempotente');
 
   // Ranking
   const wr = await call('GET', '/leaderboard?scope=world&limit=10');

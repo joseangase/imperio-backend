@@ -1,7 +1,11 @@
 import { Router } from 'express';
+import { createHash, randomBytes } from 'node:crypto';
 import { authRequired, esEmail, esPassword, esPais, limpiaTexto, hashPassword, verifyPassword } from '../lib/auth.js';
 
-export function accountsRouter(queries) {
+const sha256 = (s) => createHash('sha256').update(s).digest('hex');
+const RESET_CADUCA_MS = 30 * 60 * 1000; // 30 min
+
+export function accountsRouter(queries, mailer) {
   const r = Router();
 
   // Registro: email + contraseña obligatorios; consentimiento de publicidad OPCIONAL (RGPD: no se puede forzar).
@@ -31,6 +35,40 @@ export function accountsRouter(queries) {
     }
     const token = queries.createToken(p.id);
     res.json({ playerId: p.id, token, name: p.name, country: p.country });
+  });
+
+  // Recuperación de contraseña, paso 1: pedir un código de un solo uso por email.
+  // Responde SIEMPRE 200 (exista o no la cuenta) para no revelar qué emails están registrados.
+  // Del código solo se guarda su HASH (sha256): un volcado de la BD no sirve para resetear nada.
+  r.post('/password/olvidada', (req, res) => {
+    const email = limpiaTexto(req.body.email, 254).toLowerCase();
+    if (!esEmail(email)) return res.status(400).json({ error: 'email_invalido' });
+    const p = queries.getByEmail(email);
+    if (p) {
+      queries.borrarResetsDe(p.id);                       // solo un código vivo por cuenta
+      const token = randomBytes(32).toString('hex');
+      queries.crearResetPassword(sha256(token), p.id, Date.now() + RESET_CADUCA_MS);
+      // El transporte por defecto NO envía: loguea (desarrollo). Ver src/lib/mailer.js (TODO email real).
+      mailer.enviar({ para: email, asunto: 'Recupera tu contraseña — Imperio de Bares',
+        texto: `Tu código de recuperación (caduca en 30 minutos y solo vale una vez):\n${token}\nSi no lo pediste, ignora este mensaje.` })
+        .catch(() => {});
+    }
+    res.json({ ok: true });
+  });
+
+  // Paso 2: canjear el código por una contraseña nueva. Un solo uso + caducidad; al cambiarla
+  // se REVOCAN todas las sesiones (tokens) de la cuenta — si alguien tenía la sesión robada, fuera.
+  r.post('/password/restablecer', (req, res) => {
+    const token = typeof req.body.token === 'string' ? req.body.token : '';
+    const password = typeof req.body.password === 'string' ? req.body.password : '';
+    if (!esPassword(password)) return res.status(400).json({ error: 'password_invalida' });
+    if (!/^[0-9a-f]{64}$/.test(token)) return res.status(400).json({ error: 'token_invalido' });
+    const fila = queries.getResetPassword(sha256(token));
+    if (!fila || fila.expira < Date.now()) return res.status(400).json({ error: 'token_invalido' });
+    queries.setPasswordHash(fila.player_id, hashPassword(password));
+    queries.borrarResetsDe(fila.player_id);
+    queries.revocarTokensDe(fila.player_id);
+    res.json({ ok: true });
   });
 
   // Perfil propio (sin exponer el token).

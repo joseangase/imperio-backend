@@ -3,8 +3,9 @@ import helmet from 'helmet';
 import cors from 'cors';
 import rateLimit from 'express-rate-limit';
 import { fileURLToPath } from 'node:url';
-import { config } from './config.js';
+import { config as configBase } from './config.js';
 import { openDb, migrate, q } from './db.js';
+import { mailerConsola } from './lib/mailer.js';
 import { accountsRouter } from './routes/accounts.js';
 import { saveRouter } from './routes/save.js';
 import { leaderboardRouter } from './routes/leaderboard.js';
@@ -12,8 +13,12 @@ import { clansRouter } from './routes/clans.js';
 import { missionsRouter } from './routes/missions.js';
 import { remoteConfigRouter } from './routes/remoteConfig.js';
 
-// createApp recibe la BD para poder inyectar una de test. Así el servidor es testeable.
-export function createApp(db) {
+// createApp recibe la BD (para inyectar una de test) y opciones: { mailer } (transporte de email,
+// por defecto el de consola que NO envía) y { config } (overrides puntuales, p. ej. límites de
+// rate bajos en un test). Así el servidor es 100% testeable sin tocar nada global.
+export function createApp(db, opciones = {}) {
+  const config = { ...configBase, ...(opciones.config || {}) };
+  const mailer = opciones.mailer || mailerConsola;
   const queries = q(db);
   const app = express();
 
@@ -21,10 +26,14 @@ export function createApp(db) {
   app.use(cors({ origin: config.corsOrigin }));
   app.use(express.json({ limit: '256kb' }));
   app.use(rateLimit({ windowMs: config.rateWindowMs, max: config.rateMax, standardHeaders: true, legacyHeaders: false }));
+  // Límite EXTRA para endpoints sensibles (fuerza bruta de login, spam de resets, registros masivos).
+  const limiteAuth = rateLimit({ windowMs: config.rateAuthWindowMs, max: config.rateAuthMax,
+    standardHeaders: true, legacyHeaders: false });
+  app.use(['/api/login', '/api/register', '/api/password'], limiteAuth);
 
   app.get('/api/health', (_req, res) => res.json({ ok: true, ts: Date.now() }));
 
-  app.use('/api', accountsRouter(queries));
+  app.use('/api', accountsRouter(queries, mailer));
   app.use('/api', saveRouter(queries, config));
   app.use('/api', leaderboardRouter(queries));
   app.use('/api', clansRouter(queries));
@@ -34,7 +43,12 @@ export function createApp(db) {
   // 404 + manejador de errores homogéneo (no filtra detalles internos).
   app.use((_req, res) => res.status(404).json({ error: 'no_encontrado' }));
   app.use((err, _req, res, _next) => {
+    // JSON malformado del cliente = 400 suyo, no un 500 nuestro (ni ensucia la métrica de 5xx).
+    if (err?.type === 'entity.parse.failed' || err?.type === 'entity.too.large') {
+      return res.status(400).json({ error: 'body_invalido' });
+    }
     if (config.nodeEnv !== 'production') console.error(err);
+    try { queries.contarEvento('error_5xx'); } catch {}   // observabilidad mínima (scripts/metricas.mjs)
     res.status(500).json({ error: 'error_interno' });
   });
   return app;
@@ -42,8 +56,8 @@ export function createApp(db) {
 
 // Arranque real solo si se ejecuta directamente (no al importarlo desde el test).
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const db = migrate(openDb(config.dbFile));
-  createApp(db).listen(config.port, () => {
-    console.log(`🍺 Imperio backend en http://localhost:${config.port}  (BD: ${config.dbFile}, entorno: ${config.nodeEnv})`);
+  const db = migrate(openDb(configBase.dbFile));
+  createApp(db).listen(configBase.port, () => {
+    console.log(`🍺 Imperio backend en http://localhost:${configBase.port}  (BD: ${configBase.dbFile}, entorno: ${configBase.nodeEnv})`);
   });
 }
