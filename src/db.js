@@ -116,6 +116,13 @@ export function migrate(db) {
       mensaje_id INTEGER NOT NULL, player_id TEXT NOT NULL, PRIMARY KEY (mensaje_id, player_id)
     );
     CREATE INDEX IF NOT EXISTS idx_muro_clan ON clan_muro(clan_id, created_at DESC);
+    -- Visitas de clan (ARQUITECTURA-VISITAS.md): propina diaria mutua y me-gusta persistente.
+    CREATE TABLE IF NOT EXISTS propinas (
+      dia TEXT NOT NULL, de_id TEXT NOT NULL, a_id TEXT NOT NULL, PRIMARY KEY (dia, de_id, a_id)
+    );
+    CREATE TABLE IF NOT EXISTS likes_ciudad (
+      de_id TEXT NOT NULL, a_id TEXT NOT NULL, PRIMARY KEY (de_id, a_id)
+    );
   `);
   // Migración suave para BDs ya existentes creadas antes de añadir password_hash.
   const cols = db.prepare("PRAGMA table_info(players)").all();
@@ -263,6 +270,15 @@ export const q = (db) => ({
     if (m && m.reportes >= umbral) db.prepare('UPDATE clan_muro SET oculto=1 WHERE id=?').run(mensajeId);
     return { nuevo: true, reportes: m ? m.reportes : 1 };
   },
+
+  // ---- Visitas de clan ----
+  clanMiembrosConId: (clanId) => db.prepare('SELECT id,name FROM players WHERE clan_id=? ORDER BY total_ganado DESC').all(clanId),
+  propinaExiste: (dia, de, a) => db.prepare('SELECT 1 FROM propinas WHERE dia=? AND de_id=? AND a_id=?').get(dia, de, a),
+  propinasRecibidasHoy: (dia, a) => db.prepare('SELECT COUNT(*) AS n FROM propinas WHERE dia=? AND a_id=?').get(dia, a).n,
+  crearPropina: (dia, de, a) => db.prepare('INSERT INTO propinas (dia,de_id,a_id) VALUES (?,?,?)').run(dia, de, a),
+  crearLike: (de, a) => db.prepare('INSERT OR IGNORE INTO likes_ciudad (de_id,a_id) VALUES (?,?)').run(de, a).changes > 0,
+  likeExiste: (de, a) => db.prepare('SELECT 1 FROM likes_ciudad WHERE de_id=? AND a_id=?').get(de, a),
+  likesDe: (a) => db.prepare('SELECT COUNT(*) AS n FROM likes_ciudad WHERE a_id=?').get(a).n,
 
   // ---- Autoridad económica: registro de discrepancias (ver ARQUITECTURA-BACKEND.md §3) ----
   registrarDiscrepancia({ playerId, dtSeg, aumentoCliente, aumentoPlausible, ratio, modo, aplicado }) {
