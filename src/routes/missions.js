@@ -3,6 +3,7 @@ import { authRequired, numFinito } from '../lib/auth.js';
 import { reclamarMision } from '../lib/missions.js';
 import { leerEventos, temporadaActiva } from '../lib/eventos.js';
 import { sumarXpPase } from '../lib/pase.js';
+import { fusionarEstados } from '../lib/mergeEstado.js';
 
 // El progreso/objetivos de las misiones se calculan en el cliente a partir del `state` que ya
 // tiene (mismo catálogo de src/lib/missions.js duplicado en el HTML). El único endpoint nuevo
@@ -15,7 +16,19 @@ export function missionsRouter(queries, config) {
     if (state === undefined) return res.status(400).json({ error: 'state_requerido' });
     if (!numFinito(id)) return res.status(400).json({ error: 'id_invalido' });
 
-    const resultado = reclamarMision({ state, id, periodo, enClan: !!req.player.clan_id });
+    // BUG REAL corregido (lo destapó la suite de concurrencia de QA): antes se reclamaba sobre
+    // el `state` DEL CLIENTE tal cual — reenviar un state viejo sin la misión marcada permitía
+    // cobrar la misma recompensa dos veces (replay), y un `pase` falsificado dentro del state
+    // se colaba a la BD saltándose el strip de /save. Ahora: pase fuera (propiedad del
+    // servidor) y el reclamo se evalúa sobre la FUSIÓN con lo ya guardado — el servidor
+    // recuerda lo reclamado aunque el cliente "olvide" mencionarlo.
+    if (state && typeof state === 'object') delete state.pase;
+    let estadoServidor = null;
+    const guardadoPrevio = queries.getSave(req.player.id);
+    if (guardadoPrevio) { try { estadoServidor = JSON.parse(guardadoPrevio.state); } catch { estadoServidor = null; } }
+    const estadoBase = fusionarEstados(estadoServidor, state);
+
+    const resultado = reclamarMision({ state: estadoBase, id, periodo, enClan: !!req.player.clan_id });
     if (!resultado.ok) {
       const status = resultado.error === 'ya_reclamada' ? 409
         : resultado.error === 'no_completada' || resultado.error === 'mision_no_activa' ? 400
