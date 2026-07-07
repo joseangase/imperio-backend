@@ -264,13 +264,30 @@ en local.
   - Añadir un tercer idioma: crear `i18n/xx.js` con la misma forma que `es.js` (todas las claves),
     añadir `<script src="i18n/xx.js">` en el HTML, y sumar `'xx'` a `IDIOMAS_DISPONIBLES`. Nada más.
 
+- **LIVE-OPS: eventos, temporadas y pase (rama `feature/eventos-temporadas`, 2026-07-07)** —
+  diseño en `ARQUITECTURA-EVENTOS.md`, cómo lanzar/probar y pendientes en `HANDOFF-EVENTOS.md`.
+  El servidor DESCRIBE eventos con datos (`config/eventos.json`, editable en caliente, servido
+  por `GET /api/eventos`) y el cliente los interpreta de forma GENÉRICA (5 tipos de efecto
+  acotados; tipos desconocidos se ignoran — se puede ampliar el lenguaje sin romper clientes
+  viejos). `mult_ingresos` entra en las cotas anti-cheat como DATO compartido (param
+  `multEvento` en `web/economia.js`) — no hay fórmula duplicada. Pase de temporada 100%
+  verificado en servidor: XP solo en `/missions/claim` (hook) y `/pase/mision` (recalcula
+  clases recalculables del state); recompensas SOLO cosméticas (validador rechaza euros);
+  `/save` IGNORA cualquier `state.pase` del cliente (anti-falsificación); fusión sin retroceso
+  en `mergeEstado.js`. Premium = stub de `Monetizacion` (`pase_premium`) con TODO de recibo
+  real en `POST /api/pase/premium`. Pruebas en `test/eventos.mjs` (dentro de `npm run smoke`).
+  La plantilla de `config/eventos.json` se entrega CADUCADA: lanzar = editar fechas.
+
 ## Próximas tareas (por prioridad)
-1. El dueño: push a GitHub y revisar/fusionar la rama `feature/publicacion`
-   (ver `HANDOFF-PUBLICACION.md`, lista de pendientes ordenada).
-2. Retomar el tutorial de onboarding cuando la estética del juego esté decidida.
-3. Preparar despliegue seguro (HTTPS, Cloudflare Tunnel) y backups del archivo `data/imperio.db`.
-4. Más adelante: Postgres para escala; push real (FCM); recuperación de contraseña por email;
-   monetización real (AdMob/Billing/StoreKit — TODOs en `web/monetizacion.js`).
+1. El dueño: push a GitHub y revisar/fusionar la cadena de ramas EN ORDEN:
+   `feature/publicacion` → `feature/ciudad-editable` → `feature/backend-autoritativo` →
+   `feature/eventos-temporadas` (cada una construye sobre la anterior; handoffs respectivos).
+2. El dueño: revisar discrepancias de la autoridad económica (`npm run metricas`) y decidir el
+   paso de `shadow` a `enforce` (HANDOFF-BACKEND.md).
+3. Retomar el tutorial de onboarding cuando la estética del juego esté decidida.
+4. Preparar despliegue seguro (HTTPS, Cloudflare Tunnel) y backups del archivo `data/imperio.db`.
+5. Más adelante: Postgres para escala; push real (FCM); monetización real (AdMob/Billing/
+   StoreKit + recibo del pase premium — TODOs en `web/monetizacion.js` y `src/routes/pase.js`).
 
 ## Cumplimiento
 Guardamos emails → hay que tener política de privacidad y almacenamiento seguro. Endpoints de derechos

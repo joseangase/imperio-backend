@@ -25,4 +25,6 @@ export const config = {
   // Config remota (GET /api/config): archivo editable en caliente — se relee en cada petición,
   // así que cambiar un flag/balance es editar este JSON y guardar, sin reiniciar ni re-publicar.
   configRemotaFile: process.env.CONFIG_REMOTA_FILE || './config/remota.json',
+  // Live-ops (GET /api/eventos): eventos/temporada editables en caliente, mismo patrón.
+  eventosFile: process.env.EVENTOS_FILE || './config/eventos.json',
 };

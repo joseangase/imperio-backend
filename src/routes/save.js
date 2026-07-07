@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { authRequired, esPais, limpiaTexto, numFinito } from '../lib/auth.js';
 import { acotarTotalGanado, progresoPlausible } from '../lib/economySim.js';
 import { leerModoAutoridad } from '../lib/autoridad.js';
+import { leerEventos, factorIngresosEnVentana } from '../lib/eventos.js';
 import { fusionarEstados } from '../lib/mergeEstado.js';
 
 export function saveRouter(queries, config) {
@@ -27,6 +28,10 @@ export function saveRouter(queries, config) {
     let total = req.body.totalGanado;
     if (state === undefined) return res.status(400).json({ error: 'state_requerido' });
     if (!numFinito(total)) return res.status(400).json({ error: 'totalGanado_invalido' });
+    // El pase de temporada es PROPIEDAD DEL SERVIDOR (lo escriben /pase/* y el hook de
+    // /missions/claim): se ignora cualquier `pase` que venga del cliente — si no, un state
+    // falsificado con {premium:true, xp:9999} entraría por la fusión (premium=OR, xp=max).
+    if (state && typeof state === 'object') delete state.pase;
 
     // Todo el ciclo leer-fusionar-escribir va en UNA transacción (BEGIN IMMEDIATE): con
     // node:sqlite (síncrono) dos peticiones no se intercalan dentro del handler, pero la
@@ -42,8 +47,15 @@ export function saveRouter(queries, config) {
       let flag = null;
       if (total < anterior) { total = anterior; flag = 'no_decrece'; }    // el total ganado no baja
 
+      // Live-ops: si un evento mult_ingresos solapó la ventana desde el último guardado, las
+      // cotas deben admitir ese factor o recortarían a jugadores legítimos (ARQUITECTURA-EVENTOS §4).
+      let multEvento = 1;
+      try { const { eventos } = leerEventos(config.eventosFile);
+        multEvento = factorIngresosEnVentana(eventos, Date.now() - dt * 1000, Date.now());
+      } catch { /* sin eventos → ×1 */ }
+
       // Cota LEGACY (la de siempre, en TODOS los modos: quitarla sería una regresión).
-      const { total: totalEconomia, recortado } = acotarTotalGanado({ anterior, propuesto: total, state, dtSeg: dt });
+      const { total: totalEconomia, recortado } = acotarTotalGanado({ anterior, propuesto: total, state, dtSeg: dt, multEvento });
       const techoGenerico = anterior + config.maxSaveRate * dt;            // tope adicional opcional (config)
       total = Math.min(totalEconomia, Math.max(anterior, techoGenerico));
       if (!flag && (recortado || total < req.body.totalGanado)) flag = 'recortado_por_economia';
@@ -55,7 +67,7 @@ export function saveRouter(queries, config) {
       const modo = leerModoAutoridad(config);
       if (modo !== 'off' && !esPrimerGuardado) {
         const aumentoCliente = Math.max(0, (Number(req.body.totalGanado) || 0) - anterior);
-        const aumentoPlausible = progresoPlausible(state, dt, anterior);
+        const aumentoPlausible = progresoPlausible(state, dt, anterior, multEvento);
         if (aumentoCliente > aumentoPlausible) {
           const ratio = aumentoPlausible > 0 ? aumentoCliente / aumentoPlausible : 1e9;
           const aplicar = modo === 'enforce';

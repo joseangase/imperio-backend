@@ -12,6 +12,8 @@ import { leaderboardRouter } from './routes/leaderboard.js';
 import { clansRouter } from './routes/clans.js';
 import { missionsRouter } from './routes/missions.js';
 import { remoteConfigRouter } from './routes/remoteConfig.js';
+import { eventosRouter } from './routes/eventos.js';
+import { paseRouter } from './routes/pase.js';
 
 // createApp recibe la BD (para inyectar una de test) y opciones: { mailer } (transporte de email,
 // por defecto el de consola que NO envía) y { config } (overrides puntuales, p. ej. límites de
@@ -37,8 +39,10 @@ export function createApp(db, opciones = {}) {
   app.use('/api', saveRouter(queries, config));
   app.use('/api', leaderboardRouter(queries));
   app.use('/api', clansRouter(queries));
-  app.use('/api', missionsRouter(queries));
+  app.use('/api', missionsRouter(queries, config));
   app.use('/api', remoteConfigRouter(config.configRemotaFile)); // pública, sin auth: solo flags/balance
+  app.use('/api', eventosRouter(config.eventosFile));           // live-ops: eventos/temporada (pública)
+  app.use('/api', paseRouter(queries, config));                 // pase de temporada (verificado en servidor)
 
   // 404 + manejador de errores homogéneo (no filtra detalles internos).
   app.use((_req, res) => res.status(404).json({ error: 'no_encontrado' }));

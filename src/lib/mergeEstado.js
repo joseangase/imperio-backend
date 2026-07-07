@@ -135,5 +135,19 @@ export function fusionarEstados(anterior, entrante) {
     // tile no tiene sentido y podría producir un mapa intransitable. Si solo un lado tiene
     // mapa, se conserva ese (elegirPreferencia ya hace ese ??). Opaco para la economía.
     mapa: elegirPreferencia(anterior.mapa, entrante.mapa) ?? null,
+    // Pase de temporada (ARQUITECTURA-EVENTOS.md §2): progreso que nunca retrocede.
+    pase: fusionarPase(anterior.pase, entrante.pase, elegirPreferencia),
   };
+}
+
+// Pase: misma temporada (id) → xp máximo, misiones/reclamos unión, premium OR (nunca se
+// "des-compra"). Temporadas distintas → preferencia por ts, como el mapa: no tiene sentido
+// mezclar el progreso de dos temporadas diferentes.
+function fusionarPase(a, b, elegirPreferencia) {
+  if (!a || !b) return a || b || null;
+  if (a.id !== b.id) return elegirPreferencia(a, b) ?? null;
+  return { id: a.id, xp: max(a.xp, b.xp),
+    misiones: unionArr(a.misiones, b.misiones),
+    reclamados: unionArr(a.reclamados, b.reclamados),
+    premium: !!(a.premium || b.premium) };
 }

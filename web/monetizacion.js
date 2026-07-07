@@ -29,6 +29,9 @@
     pack_gemas_700:  { gemas: 700,  precio: '3,99 €', tipo: 'moneda-cosmetica' },
     pack_gemas_2000: { gemas: 2000, precio: '8,99 €', tipo: 'moneda-cosmetica' },
     quitar_anuncios: { precio: '2,99 €', tipo: 'sin-anuncios', disponible: false }, // futuro; ver regla arriba
+    // Pase de temporada premium (live-ops): SOLO cosméticos en su carril — jamás producción.
+    // El servidor marca el premium en POST /api/pase/premium (hoy stub; TODO recibo real allí).
+    pase_premium: { precio: '4,99 €', tipo: 'pase-cosmetico' },
   };
 
   /* ------------------------------------------------------------------

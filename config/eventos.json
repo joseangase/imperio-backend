@@ -1,0 +1,98 @@
+{
+  "_comentario": "LIVE-OPS (GET /api/eventos). Se relee en CADA petición: edita fechas/entradas y guarda — lanzado, sin reiniciar ni re-publicar. Esta plantilla viene CADUCADA a propósito (fechas de junio 2026): para lanzar de verdad, cambia inicio/fin a fechas futuras. Tipos de efecto y límites: ARQUITECTURA-EVENTOS.md §1. Un evento mal escrito se descarta solo con aviso en la consola del servidor; el resto sigue.",
+  "eventos": [
+    {
+      "id": "demo-fiesta-inaugural",
+      "nombre": {
+        "es": "Fiesta inaugural",
+        "en": "Grand opening"
+      },
+      "icono": "🎉",
+      "inicio": "2026-06-01T00:00:00Z",
+      "fin": "2026-06-08T00:00:00Z",
+      "efectos": [
+        {
+          "tipo": "mult_ingresos",
+          "factor": 1.5
+        },
+        {
+          "tipo": "bar_tematico",
+          "bar": "todos",
+          "color": "#5ad1e8"
+        },
+        {
+          "tipo": "descuento_cosmeticos",
+          "porcentaje": 30
+        },
+        {
+          "tipo": "regalo_diario",
+          "gemas": 5
+        },
+        {
+          "tipo": "mision_evento",
+          "id": "fiesta-ritmo",
+          "clase": "ritmo",
+          "objetivo": 25,
+          "xp": 40,
+          "texto": {
+            "es": "Alcanza 25€/s durante la fiesta",
+            "en": "Reach 25€/s during the party"
+          }
+        }
+      ]
+    }
+  ],
+  "temporada": {
+    "id": "t0-demo",
+    "nombre": {
+      "es": "Temporada 0 (demo)",
+      "en": "Season 0 (demo)"
+    },
+    "inicio": "2026-06-01T00:00:00Z",
+    "fin": "2026-06-30T00:00:00Z",
+    "xpMisionDiaria": 10,
+    "xpMisionSemanal": 25,
+    "niveles": [
+      {
+        "xp": 0,
+        "free": {
+          "tipo": "gemas",
+          "cantidad": 10
+        }
+      },
+      {
+        "xp": 30,
+        "free": {
+          "tipo": "gemas",
+          "cantidad": 15
+        },
+        "premium": {
+          "tipo": "skin",
+          "id": 1
+        }
+      },
+      {
+        "xp": 80,
+        "free": {
+          "tipo": "gemas",
+          "cantidad": 20
+        },
+        "premium": {
+          "tipo": "tema",
+          "id": 1
+        }
+      },
+      {
+        "xp": 160,
+        "free": {
+          "tipo": "skin",
+          "id": 3
+        },
+        "premium": {
+          "tipo": "tema",
+          "id": 3
+        }
+      }
+    ]
+  }
+}

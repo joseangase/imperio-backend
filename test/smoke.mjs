@@ -8,7 +8,10 @@ const db = migrate(openDb(':memory:'));
 // último email "enviado" para poder leer el código de recuperación en las pruebas.
 const emails = [];
 const mailerCaptura = { async enviar(m) { emails.push(m); } };
-const server = createApp(db, { mailer: mailerCaptura }).listen(0);
+// eventosFile inexistente: el smoke debe ser DETERMINISTA aunque el dueño edite el
+// config/eventos.json real (un evento mult_ingresos activo cambiaría las cotas de /save).
+// Los live-ops tienen su propia suite con archivos temporales: test/eventos.mjs.
+const server = createApp(db, { mailer: mailerCaptura, config: { eventosFile: './config/__sin-eventos-en-tests__.json' } }).listen(0);
 const base = `http://localhost:${server.address().port}/api`;
 
 const call = async (method, path, { token, body } = {}) => {
