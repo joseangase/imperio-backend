@@ -6,6 +6,7 @@ import { leerEventos, factorIngresosEnVentana } from '../lib/eventos.js';
 import { fusionarEstados } from '../lib/mergeEstado.js';
 import '../../web/personal.js'; // requiere Economia (la carga economySim.js, importado arriba)
 const Personal = globalThis.Personal;
+const Economia = globalThis.Economia;
 
 export function saveRouter(queries, config) {
   const r = Router();
@@ -115,6 +116,11 @@ export function saveRouter(queries, config) {
       if (estadoFusionado && typeof estadoFusionado === 'object') {
         estadoFusionado.totalGanado = total;
         Personal.migrarPlantilla(estadoFusionado); // primer guardado de una partida vieja
+        // TALENTOS (ARQUITECTURA-TALENTOS.md §4): el cliente no puede inventarse nodos — se
+        // recorta al prefijo válido cuyo coste cabe en las estrellas PLAUSIBLES (ya acotadas).
+        const estrellasPlausibles = Math.max(0, Math.min(Number(estadoFusionado.estrellas) || 0,
+          Economia.estrellasMaximasPlausibles(total)));
+        estadoFusionado.talentos = Economia.sanearTalentos(estadoFusionado.talentos, estrellasPlausibles);
       }
 
       let json; try { json = JSON.stringify(estadoFusionado); } catch { return { error: [400, 'state_no_serializable'] }; }

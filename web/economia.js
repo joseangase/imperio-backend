@@ -97,9 +97,13 @@
   function techoIngresoPorSeg(state, totalGanadoHistorico, multEvento, multsPersonal) {
     const estrellasReclamadas = Number(state?.estrellas) || 0;
     const estrellas = Math.max(0, Math.min(estrellasReclamadas, estrellasMaximasPlausibles(totalGanadoHistorico)));
+    // Talentos SANEADOS del propio state (el saneo impide inflar el techo con nodos inventados;
+    // un build legítimo de IMPERIO/GRIFO no genera falsos positivos). autoMult multiplica el
+    // pasivo entero: cota generosa a propósito (el auto es solo una parte).
+    const efT = efectosTalentos(sanearTalentos(state?.talentos, estrellas));
     const mult = multPasivo(estrellas) * MULT_BOOST_MAX * Math.max(1, multEvento || 1);
-    return (ingresoPasivoTotalPorSeg(state?.bares, multsPersonal)
-          + porClicTotalDeAbiertos(state?.bares, multsPersonal) * MAX_CLICS_POR_SEG) * mult;
+    return (ingresoPasivoTotalPorSeg(state?.bares, multsPersonal) * efT.pasivoMult * efT.autoMult
+          + porClicTotalDeAbiertos(state?.bares, multsPersonal) * MAX_CLICS_POR_SEG * efT.clicMult) * mult;
   }
   function acotarTotalGanado({ anterior, propuesto, state, dtSeg, multEvento, multsPersonal }) {
     const techo = anterior + techoIngresoPorSeg(state, anterior, multEvento, multsPersonal) * Math.max(0, dtSeg);
@@ -117,12 +121,82 @@
     const estrellasReclamadas = Number(state?.estrellas) || 0;
     const estrellas = Math.max(0, Math.min(estrellasReclamadas, estrellasMaximasPlausibles(totalGanadoHistorico)));
     const base = multPasivo(estrellas) * Math.max(1, multEvento || 1); // factor live-ops (dato compartido)
-    const pasivo = ingresoPasivoTotalPorSeg(state?.bares, multsPersonal);
-    const clic = porClicTotalDeAbiertos(state?.bares, multsPersonal) * MAX_CLICS_POR_SEG;
+    const efT = efectosTalentos(sanearTalentos(state?.talentos, estrellas)); // talentos saneados (ver techo)
+    const pasivo = ingresoPasivoTotalPorSeg(state?.bares, multsPersonal) * efT.pasivoMult * efT.autoMult;
+    const clic = porClicTotalDeAbiertos(state?.bares, multsPersonal) * MAX_CLICS_POR_SEG * efT.clicMult;
     const activo = Math.min(dt, SESION_MAX_SEG);
-    const pasivoSeg = Math.min(dt, SESION_MAX_SEG + TOPE_OFFLINE_SEG);
+    const pasivoSeg = Math.min(dt, SESION_MAX_SEG + TOPE_OFFLINE_SEG + efT.topeOfflineExtraSeg);
     return pasivo * pasivoSeg * base * MULT_BOOST_MAX   // pasivo: activo con boost + offline (cota: boost en todo el tramo)
          + clic * activo * base * MULT_BOOST_MAX;       // clics: solo el tramo activo
+  }
+
+
+  /* ---------- TALENTOS (árbol de prestigio — ARQUITECTURA-TALENTOS.md) ----------
+     La Solera (×1+0.05·estrella, multPasivo) SIGUE INTACTA como base intrínseca; cada
+     estrella es ADEMÁS un punto de talento. Ramas LINEALES (cada nodo exige el anterior).
+     Efectos como DATOS; los agrega efectosTalentos() y los consumen el juego y las cotas.
+     Los talentos JAMÁS se compran con gemas/dinero real: solo estrellas. */
+  const TALENTOS = {
+    grifo: [
+      { id: 'g1', coste: 1, efecto: { clicMult: 1.25 } },
+      { id: 'g2', coste: 1, efecto: { clicMult: 1.25 } },
+      { id: 'g3', coste: 2, efecto: { clicMult: 1.25 } },
+      { id: 'g4', coste: 2, efecto: { clicMult: 1.5 } },
+      { id: 'g5', coste: 3, efecto: { boostExtraMs: 10 * 60000 } }, // dentro de MULT_BOOST_MAX: cota intacta
+      { id: 'g6', coste: 3, efecto: { clicMult: 1.5 } },
+      { id: 'g7', coste: 5, efecto: { clicMult: 2 } },              // capstone: ×2 por clic
+    ],
+    imperio: [
+      { id: 'i1', coste: 1, efecto: { pasivoMult: 1.10 } },
+      { id: 'i2', coste: 1, efecto: { topeOfflineExtraSeg: 2 * 3600 } },
+      { id: 'i3', coste: 2, efecto: { pasivoMult: 1.10 } },
+      { id: 'i4', coste: 2, efecto: { autoMult: 1.25 } },
+      { id: 'i5', coste: 3, efecto: { topeOfflineExtraSeg: 4 * 3600 } },
+      { id: 'i6', coste: 3, efecto: { pasivoMult: 1.15 } },
+      { id: 'i7', coste: 5, efecto: { pasivoMult: 1.25, topeOfflineExtraSeg: 6 * 3600 } }, // capstone
+    ],
+    barrio: [
+      { id: 'b1', coste: 1, efecto: { descMejoras: 0.95 } },
+      { id: 'b2', coste: 1, efecto: { descTraspasos: 0.90 } },
+      { id: 'b3', coste: 2, efecto: { descMejoras: 0.95 } },
+      { id: 'b4', coste: 2, efecto: { gemasIntervaloMult: 0.8 } },  // gemas pasivas +25% más rápido (cosmético)
+      { id: 'b5', coste: 3, efecto: { descTraspasos: 0.85 } },
+      { id: 'b6', coste: 3, efecto: { descMejoras: 0.90 } },
+      { id: 'b7', coste: 5, efecto: { descTraspasos: 0.75, descFichajes: 0.75 } }, // capstone: conecta PERSONAL
+    ],
+  };
+  const EFECTOS_NEUTROS = { clicMult: 1, pasivoMult: 1, autoMult: 1, descMejoras: 1, descTraspasos: 1,
+    gemasIntervaloMult: 1, descFichajes: 1, topeOfflineExtraSeg: 0, boostExtraMs: 0 };
+
+  /* Sanea un state.talentos: por rama, toma el PREFIJO comprado en orden; corta cuando el
+     coste acumulado supera las estrellas disponibles. El cliente no puede inventarse nada. */
+  function sanearTalentos(talentos, estrellasDisponibles) {
+    const gastadosIn = new Set(Array.isArray(talentos?.gastados) ? talentos.gastados : []);
+    const out = []; let presupuesto = Math.max(0, Math.floor(estrellasDisponibles || 0));
+    for (const rama of Object.values(TALENTOS)) {
+      for (const nodo of rama) {
+        if (!gastadosIn.has(nodo.id)) break;              // lineal: sin el anterior no hay siguiente
+        if (nodo.coste > presupuesto) break;
+        presupuesto -= nodo.coste; out.push(nodo.id);
+      }
+    }
+    return { gen: Math.max(0, Math.floor(Number(talentos?.gen) || 0)), gastados: out };
+  }
+  const puntosGastados = (talentos) => {
+    const ids = new Set(Array.isArray(talentos?.gastados) ? talentos.gastados : []);
+    let s = 0; for (const rama of Object.values(TALENTOS)) for (const n of rama) if (ids.has(n.id)) s += n.coste;
+    return s; };
+
+  /* Agrega los efectos de los nodos comprados (SANEA antes quien no confíe en la entrada). */
+  function efectosTalentos(talentos) {
+    const ids = new Set(Array.isArray(talentos?.gastados) ? talentos.gastados : []);
+    const ef = { ...EFECTOS_NEUTROS };
+    for (const rama of Object.values(TALENTOS)) for (const n of rama) {
+      if (!ids.has(n.id)) continue;
+      for (const [k, v] of Object.entries(n.efecto))
+        ef[k] = (k === 'topeOfflineExtraSeg' || k === 'boostExtraMs') ? ef[k] + v : ef[k] * v;
+    }
+    return ef;
   }
 
   raiz.Economia = {
@@ -131,5 +205,6 @@
     multPasivo, estrellasPorReforma, estrellasMaximasPlausibles,
     porClicBar, pasivoBarPorSeg, ingresoPasivoTotalPorSeg,
     techoIngresoPorSeg, acotarTotalGanado, progresoPlausible,
+    TALENTOS, EFECTOS_NEUTROS, sanearTalentos, puntosGastados, efectosTalentos,
   };
 })(typeof window !== 'undefined' ? window : globalThis);
