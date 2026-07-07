@@ -44,6 +44,7 @@ function fusionarProgresoDiario(a, b) {
     baresServidos: unionArr(a.baresServidos, b.baresServidos),
     mejorasCompradas: max(a.mejorasCompradas, b.mejorasCompradas),
     gemasGanadas: max(a.gemasGanadas, b.gemasGanadas),
+    fichajesHoy: max(a.fichajesHoy, b.fichajesHoy),
     cosmeticoComprado: !!(a.cosmeticoComprado || b.cosmeticoComprado),
   };
 }

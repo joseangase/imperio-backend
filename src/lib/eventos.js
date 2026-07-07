@@ -30,6 +30,11 @@ function validarEfecto(e) {
       return enRango(e.porcentaje, 5, 70) ? null : 'descuento_cosmeticos.porcentaje fuera de 5..70';
     case 'regalo_diario':
       return enRango(e.gemas, 1, 50) ? null : 'regalo_diario.gemas fuera de 1..50 (los regalos en € están prohibidos: ranking)';
+    case 'candidato_legendario':
+      // PERSONAL: garantiza 1 legendario en la bolsa (abre el 5º slot, siempre legendario, de
+      // personal.js) mientras el evento esté activo. Sin parámetros. Los clientes viejos lo
+      // IGNORAN (el intérprete descarta tipos desconocidos — forward-compat de diseño).
+      return null;
     case 'mision_evento':
       if (typeof e.id !== 'string' || !e.id) return 'mision_evento.id requerido';
       if (!CLASES_MISION.has(e.clase)) return `mision_evento.clase desconocida '${e.clase}' (válidas: ${[...CLASES_MISION].join(', ')})`;

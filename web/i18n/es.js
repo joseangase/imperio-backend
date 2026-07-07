@@ -190,6 +190,7 @@ window.IDIOMAS.es = {
       12: (obj) => `Sube tu multiplicador de estrellas a ×${obj} esta semana`,
       13: () => 'Consulta el ranking o entra en un clan',
       14: () => 'Reclama la recompensa diaria 🎁',
+    15: (o) => `Ficha a ${o} empleado hoy 👨‍🍳`,
     },
   },
   ranking: {

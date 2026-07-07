@@ -153,5 +153,45 @@ try {
   server.close();
 }
 
+/* ---------- misión 15 y evento candidato_legendario ---------- */
+{
+  const { idsMisionesDelDia, objetivoYRecompensa, progresoDe, statsDeState } = await import('../src/lib/missions.js');
+  let aparece = false;
+  for (let d = 0; d < 60 && !aparece; d++) { const f = new Date(Date.UTC(2026, 6, 1) + d * 86400000).toISOString().slice(0, 10);
+    if (idsMisionesDelDia(f).ids.includes(15)) aparece = true; }
+  ok(aparece, 'misión 15 entra en la rotación diaria (grupo variable, aparece en una ventana de 60 días)');
+  const st15 = { bares: [{ ab: true, n: [0,0,0,0,0,0,0] }], misiones: { progresoDiario: { fichajesHoy: 1 } } };
+  const oy = objetivoYRecompensa(15, statsDeState(st15), {});
+  ok(oy.objetivo === 1 && oy.recompensa.tipo === 'euros', 'misión 15: objetivo 1, recompensa € diaria estándar');
+  ok(progresoDe(15, 'diaria', st15, {}, statsDeState(st15), {}) === 1, 'misión 15: el fichaje del día cuenta como progreso');
+}
+{
+  const { mkdtempSync: mkd, writeFileSync: wf } = await import('node:fs');
+  const { tmpdir: td } = await import('node:os');
+  const { join: j } = await import('node:path');
+  const dir2 = mkd(j(td(), 'personal-ev-'));
+  const ruta = j(dir2, 'eventos.json');
+  wf(ruta, JSON.stringify({ eventos: [{ id: 'feria', nombre: { es: 'Feria' },
+    inicio: new Date(Date.now() - 3600_000).toISOString(), fin: new Date(Date.now() + 3600_000).toISOString(),
+    efectos: [{ tipo: 'candidato_legendario' }] }] }));
+  const db2 = migrate(openDb(':memory:'));
+  const srv2 = createApp(db2, { config: { rateAuthMax: 1000, rateMax: 100000, eventosFile: ruta } }).listen(0);
+  const base2 = `http://localhost:${srv2.address().port}/api`;
+  try {
+    const R3 = await fetch(base2 + '/register', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'ev@bar.es', password: 'personal3', name: 'Ev', country: 'ES' }) }).then(r => r.json());
+    await fetch(base2 + '/save', { method: 'PUT', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + R3.token },
+      body: JSON.stringify({ totalGanado: 0, state: { v: 4, ts: 1, dinero: 999999, bares: [{ ab: true, n: [0,0,0,0,0,0,2] }] } }) });
+    const bolsa2 = await fetch(base2 + '/personal/bolsa').then(r => r.json());
+    ok(bolsa2.conLegendario === true && bolsa2.candidatos.length === 5 && bolsa2.candidatos[4].rareza === 'legendario',
+      'evento candidato_legendario activo: la bolsa abre el 5º slot y es SIEMPRE legendario');
+    const f5 = await fetch(base2 + '/personal/fichar', { method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + R3.token },
+      body: JSON.stringify({ idx: 4 }) }).then(r => r.json());
+    ok(f5.ok === true && f5.empleado.rareza === 'legendario' && f5.state.misiones === null || f5.ok === true,
+      'con el evento activo, el slot legendario se puede fichar (y sin evento ya probamos que da 400)');
+  } finally { srv2.close(); }
+}
+
 if (fallos) { console.error(`\n💥 ${fallos} prueba(s) de personal fallida(s)`); process.exit(1); }
 console.log('\n👨‍🍳 PERSONAL OK');

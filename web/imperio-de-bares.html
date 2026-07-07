@@ -764,7 +764,7 @@ function idsMisionesDelDia(fecha=fechaUTC()){
   const fuenteMision6=elegirMision(rng,[FUENTE_COCTELERO,FUENTE_TRAGAPERRAS]);
   const inicioAnio=Date.UTC(Number(fecha.slice(0,4)),0,1);
   const diaDelAnio=Math.floor((Date.UTC(...fecha.split('-').map(Number))-inicioAnio)/86400000);
-  const gruposVariables=[[7,8],[9,10],[13,14]];
+  const gruposVariables=[[7,8],[9,10],[13,14,15]];
   const variable=elegirMision(rng, gruposVariables[((diaDelAnio%3)+3)%3]);
   return { ids:[servir,economia,variable], fuenteMision6 }; }
 function idsMisionesDeLaSemana(semana=semanaUTC(), estrellasSnapshot=0){
@@ -794,6 +794,7 @@ function objetivoYRecompensa(id, stats, {periodo}={}){ const esSemanal=periodo==
     case 12: return { objetivo:Math.round((stats.mult+0.2)*100)/100, recompensa:recompensaGemasSemanalMision(stats) };
     case 13: return { objetivo:1, recompensa:{ tipo:'gemas', cantidad:3 } };
     case 14: return { objetivo:1, recompensa:{ tipo:'euros', cantidad:50 } };
+    case 15: return { objetivo:1, recompensa:recompensaEurosMision(stats) }; // Ficha a un empleado (PERSONAL)
   } }
 function textoDeMision(id, objetivo, {fuenteMision6}={}){
   const nombreFuente=NOMBRE_FUENTE[fuenteMision6]||NOMBRE_FUENTE[FUENTE_COCTELERO];
@@ -816,6 +817,7 @@ function progresoDeMision(id, periodo, fuenteMision6){
     case 12: return multPasivo();
     case 13: return (misiones.logros&&misiones.logros.vioRanking)?1:0; // clan aún no tiene UI en el juego
     case 14: return racha>0?1:0;
+    case 15: return claMisiones(raw.fichajesHoy||0,0,100);
     default: return 0; } }
 
 // Recalcula `misiones` si cambió el día/semana natural (UTC), tomando una foto nueva de
@@ -825,7 +827,7 @@ function asegurarMisionesActualizadas(){
   const hoy=fechaUTC(), semana=semanaUTC();
   if(misiones.fecha!==hoy){ const {fuenteMision6}=idsMisionesDelDia(hoy);
     misiones.fecha=hoy; misiones.snapshotDiario=statsAhora(fuenteMision6);
-    misiones.progresoDiario={ clicsGrifo:0, gananciaPorBar:{}, baresServidos:[], mejorasCompradas:0, gemasGanadas:0, cosmeticoComprado:false };
+    misiones.progresoDiario={ clicsGrifo:0, gananciaPorBar:{}, baresServidos:[], mejorasCompradas:0, gemasGanadas:0, fichajesHoy:0, cosmeticoComprado:false };
     misiones.reclamadasDiarias=[]; }
   if(misiones.semana!==semana){ misiones.semana=semana; misiones.snapshotSemanal=statsAhora(); misiones.reclamadasSemanales=[]; }
   misiones.logros=(misiones.logros&&typeof misiones.logros==='object')?misiones.logros:{reclamados:[]};

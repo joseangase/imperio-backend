@@ -191,6 +191,7 @@ window.IDIOMAS.en = {
       12: (obj) => `Raise your star multiplier to ×${obj} this week`,
       13: () => 'Check the leaderboard or join a clan',
       14: () => 'Claim the daily reward 🎁',
+    15: (o) => `Hire ${o} employee today 👨‍🍳`,
     },
   },
   ranking: {

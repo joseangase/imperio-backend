@@ -94,7 +94,7 @@ export function idsMisionesDelDia(fecha = fechaUTC()) {
   const fuenteMision6 = elegir(rng, [FUENTE_COCTELERO, FUENTE_TRAGAPERRAS]);
   const inicioAnio = Date.UTC(Number(fecha.slice(0, 4)), 0, 1);
   const diaDelAnio = Math.floor((Date.UTC(...fecha.split('-').map(Number)) - inicioAnio) / 86400000);
-  const gruposVariables = [[7, 8], [9, 10], [13, 14]];
+  const gruposVariables = [[7, 8], [9, 10], [13, 14, 15]];
   const variable = elegir(rng, gruposVariables[((diaDelAnio % 3) + 3) % 3]);
   return { ids: [servir, economia, variable], fuenteMision6 };
 }
@@ -125,6 +125,7 @@ export function objetivoYRecompensa(id, stats, { periodo } = {}) {
     case 12: return { objetivo: Math.round((stats.mult + 0.2) * 100) / 100, recompensa: recompensaGemasSemanal(stats) };
     case 13: return { objetivo: 1, recompensa: { tipo: 'gemas', cantidad: 3 } };
     case 14: return { objetivo: 1, recompensa: { tipo: 'euros', cantidad: 50 } };
+    case 15: return { objetivo: 1, recompensa: recompensaEuros(stats) }; // Ficha a un empleado (PERSONAL)
     default: throw new Error('mision_desconocida');
   }
 }
@@ -145,6 +146,7 @@ export function textoDeMision(id, objetivo, { fuenteMision6 } = {}) {
     case 12: return `Sube tu multiplicador de estrellas a ×${objetivo} esta semana`;
     case 13: return 'Consulta el ranking o entra en un clan';
     case 14: return 'Reclama la recompensa diaria 🎁';
+    case 15: return 'Ficha a un empleado hoy 👨‍🍳';
     default: return '';
   }
 }
@@ -171,6 +173,7 @@ export function progresoDe(id, periodo, state, snapshot, statsAhora, { fuenteMis
     case 12: return statsAhora.mult;
     case 13: return (state?.logros?.vioRanking || !!enClan) ? 1 : 0;
     case 14: return numFinito0(state?.racha) > 0 ? 1 : 0;
+    case 15: return clamp(numFinito0(raw.fichajesHoy), 0, 100);
     default: return 0;
   }
 }
