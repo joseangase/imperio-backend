@@ -305,11 +305,16 @@ en local.
   ranking) y colar un pase falsificado; ahora reclama sobre la fusión con el guardado del
   servidor, con el pase despojado (commit 6c1f160).
 
+- **INTEGRACIÓN (rama `integracion`, 2026-07-07)** — las 6 ramas de features fusionadas en
+  orden de cadena, sin conflictos, con la suite completa (10 bloques, incluye la prueba de
+  SISTEMA end-to-end) en verde, flags en valor seguro y auditoría de seguridad hecha. Informe
+  completo (integración + seguridad, hallazgos priorizados): `INFORME-INTEGRACION.md`. Tag de
+  respaldo `pre-integracion` sobre main; main sin tocar.
+
 ## Próximas tareas (por prioridad)
-1. El dueño: push a GitHub y revisar/fusionar la cadena de ramas EN ORDEN:
-   `feature/publicacion` → `feature/ciudad-editable` → `feature/backend-autoritativo` →
-   `feature/eventos-temporadas` → `feature/clanes` → `feature/qa-suite` (cada una construye
-   sobre la anterior).
+1. El dueño: revisar la rama `integracion` (leer `INFORME-INTEGRACION.md`), promoverla a main
+   cuando convenza, y hacer el push de todo a GitHub. Después: los hallazgos abiertos de la
+   auditoría (caducidad de tokens de sesión, el trade-off del merge generoso con los aportes).
 2. El dueño: revisar discrepancias de la autoridad económica (`npm run metricas`) y decidir el
    paso de `shadow` a `enforce` (HANDOFF-BACKEND.md).
 3. Retomar el tutorial de onboarding cuando la estética del juego esté decidida.
