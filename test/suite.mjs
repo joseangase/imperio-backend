@@ -36,4 +36,4 @@ if (rotos.length) {
   console.error(`💥 SUITE EN ROJO — bloques con fallos: ${rotos.join(', ')}`);
   process.exit(1);
 }
-console.log('🏆 SUITE DE CALIDAD COMPLETA EN VERDE (10 bloques)');
+console.log(`🏆 SUITE DE CALIDAD COMPLETA EN VERDE (${BLOQUES.length} bloques)`);
