@@ -112,3 +112,37 @@ git checkout integracion && npm run smoke     # 10 bloques en verde
 git checkout main && git merge integracion    # (o PR en GitHub tras el push)
 # marcha atrás si hiciera falta: git reset --hard pre-integracion  (main no se ha tocado)
 ```
+
+---
+
+# SEGUNDA RONDA (2026-07-07) — 5 ramas nuevas integradas
+
+**Tag de respaldo `pre-integracion-2`** = la `integracion` ya revisable de la 1ª ronda (main
+sigue intacto bajo `pre-integracion`). Orden del encargo adaptado de nuevo (era la plantilla
+de la 1ª ronda): las 6 ramas listadas YA estaban integradas; lo nuevo es la cadena construida
+encima: **personal → talentos → horas-punta → recetario → visitas**, fusionada en ese orden
+(ascendencia verificada), **cero conflictos**, suite en verde tras CADA merge (10→15 bloques).
+
+**Sistema y migraciones encadenadas**: el bloque `sistema.mjs` (E2E completo) y `migracion.mjs`
+(fixtures de todas las épocas) corren ahora CON las 5 features nuevas aplicadas — en verde; las
+features nuevas traen además sus propios recorridos de API (fichaje, árbol, pedidos, recetas,
+visitas). Rendimiento: sin pase de navegador nuevo en esta ronda (los overlays nuevos son
+banners DOM + 1 halo por frame; el margen medido en la 1ª ronda era ~240×; anotado como pase
+de gusto para el dueño).
+
+## Auditoría de seguridad — DELTA de la nueva superficie
+Endpoints nuevos desde la 1ª ronda: `/personal/*`, `/pedidos/*`, `/recetario/*`, `/visita/*`
+y la ampliación de `/save` (plantilla/talentos/recetario). Cada uno nació con su modelo de
+autoridad y sus pruebas (verificadas en rojo/verde durante el desarrollo):
+- **IDOR/autorización**: visitas exigen mismo-clan contra la BD en CADA petición (403 probado
+  con clan ajeno); el resto opera solo sobre `req.player`. La **proyección pública** usa lista
+  blanca por PICK con test anti-fuga a prueba de campos futuros (riesgo nº1 de visitas: cerrado).
+- **Anti-cheat/anti-replay**: fichajes/talentos/recetas/pedidos son server-owned o saneados
+  contra presupuesto plausible (árbol inflado recortado; 40 recetas inyectadas descartadas;
+  pedido replay 409 con reloj congelado; propina PK por día). Las DOS cotas incorporan
+  empleados+talentos+recetario+puntas con tests explícitos de no-falsos-positivos y contratos
+  de techo (×1.15 recetario, presupuesto del árbol, FACTOR_PUNTA_COTA con recalibrado a mano).
+- **Ranking**: propinas y todo lo cosmético jamás tocan totalGanado (tests explícitos).
+- **Sin hallazgos nuevos** de severidad. Siguen ABIERTOS de la 1ª ronda (decisión tuya):
+  caducidad de tokens (MEDIA), trade-off del merge generoso (MEDIA-BAJA), enumeración por
+  /register (BAJA), CORS de producción (BAJA), shadow→enforce (INFO).

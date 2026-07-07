@@ -350,7 +350,9 @@ en local.
   visita con economía/guardado pausados. Ver ARQUITECTURA-VISITAS.md y HANDOFF-VISITAS.md.
 
 ## Próximas tareas (por prioridad)
-1. El dueño: revisar la rama `integracion` (leer `INFORME-INTEGRACION.md`), promoverla a main
+1. El dueño: revisar la rama `integracion` — AHORA CON LAS 11 FEATURES (2ª ronda del
+   2026-07-07: personal, talentos, horas-punta, recetario y visitas fusionadas encima, cero
+   conflictos, 15 bloques en verde; ver INFORME-INTEGRACION.md §Segunda ronda) — promoverla a main
    cuando convenza, y hacer el push de todo a GitHub. Después: los hallazgos abiertos de la
    auditoría (caducidad de tokens de sesión, el trade-off del merge generoso con los aportes).
 2. El dueño: revisar discrepancias de la autoridad económica (`npm run metricas`) y decidir el
