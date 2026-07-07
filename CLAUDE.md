@@ -343,6 +343,12 @@ en local.
   regalo_receta y sinergia con horas punta vía pedidos.total. Ver ARQUITECTURA-RECETARIO.md y
   HANDOFF-RECETARIO.md.
 
+- **VISITAS (rama `feature/visitas`, 2026-07-07)** — visitar la ciudad de un compañero de
+  clan en solo-lectura: proyección pública por LISTA BLANCA con test anti-fuga (riesgo nº1),
+  autorización mismo-clan server-side, propina diaria mutua de 2 gemas fijas (jamás dinero ni
+  totalGanado) con PK+tope+transacción, me-gusta persistente sin ranking de ciudades, y modo
+  visita con economía/guardado pausados. Ver ARQUITECTURA-VISITAS.md y HANDOFF-VISITAS.md.
+
 ## Próximas tareas (por prioridad)
 1. El dueño: revisar la rama `integracion` (leer `INFORME-INTEGRACION.md`), promoverla a main
    cuando convenza, y hacer el push de todo a GitHub. Después: los hallazgos abiertos de la

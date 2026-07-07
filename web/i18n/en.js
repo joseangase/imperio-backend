@@ -115,6 +115,16 @@ window.IDIOMAS.en = {
     crear: 'Create',
     unirse: 'Join',
   },
+  visita: {
+    companeros: '👥 Clanmates',
+    visitar: 'Visit',
+    visitando: (nom) => `🏙️ Visiting ${nom}'s city`,
+    meGusta: 'Like',
+    yaTeGusta: '❤️ Liked',
+    propina: 'Tip (2💎 each)',
+    yaPropina: '🍺 Tipped today',
+    volver: 'Back to my city',
+  },
   recetario: {
     titulo: '📖 Recipe book',
     intro: 'Cocktails and tapas you discover by playing. Each recipe gives +2% to its themed bar; a full collection, +3% global and 10 💎.',
