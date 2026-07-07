@@ -49,7 +49,12 @@ export function personalRouter(queries, config) {
       if (state.plantilla.length + 1 > Personal.huecosTotales(state.bares))
         return { error: [400, 'sin_hueco'] };
 
-      const coste = Personal.costeFichaje(cand, tierMaxDe(state.bares)); // gancho `descuento`: talentos futuros
+      // SINERGIA TALENTOS→PERSONAL: el capstone b7 (Alcalde del barrio) abarata fichajes.
+      // El descuento sale de los talentos SANEADOS del guardado (el cliente no puede inflarlo).
+      const estrellasPlausibles = Math.max(0, Math.min(Number(state.estrellas) || 0,
+        Economia.estrellasMaximasPlausibles(req.player.total_ganado || 0)));
+      const efT = Economia.efectosTalentos(Economia.sanearTalentos(state.talentos, estrellasPlausibles));
+      const coste = Personal.costeFichaje(cand, tierMaxDe(state.bares), { descuento: efT.descFichajes });
       const dinero = Math.max(0, Number(state.dinero) || 0);
       if (dinero < coste) return { error: [400, 'dinero_insuficiente'], extra: { coste } };
 
