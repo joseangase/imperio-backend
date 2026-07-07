@@ -135,6 +135,14 @@ try {
   ok(pase && pase.xp === 40 && pase.premium === true && pase.reclamados.includes('1f') && pase.reclamados.includes('1p'),
     'el pase persiste en state (xp, premium, reclamos) y sobrevive a guardar/cargar');
 
+  // SEGURIDAD: un state falsificado con pase premium/XP inflado NO cuela por /save (el pase es
+  // propiedad del servidor: /save ignora el que venga del cliente y conserva el real).
+  const stFalso = { ...stConRitmo, ts: 2, pase: { id: 't-test', xp: 99999, misiones: [], reclamados: [], premium: true } };
+  await call('PUT', '/save', { token: tk, body: { state: stFalso, totalGanado: 100 } });
+  const svTrasFalso = await call('GET', '/save', { token: tk });
+  ok(svTrasFalso.data.state.pase.xp === 40,
+    'un pase falsificado enviado por /save se ignora: el XP real del servidor se conserva');
+
   // misión de evento SIN el progreso real: otro jugador sin ritmo
   const R2 = await call('POST', '/register', { body: { email: 'gus@bar.es', password: 'temporada2', name: 'Gus', country: 'ES' } });
   await call('PUT', '/save', { token: R2.data.token, body: { state: { v: 4, ts: 1, bares: [{ ab: true, n: [0, 0, 0, 0, 0, 0, 0] }] }, totalGanado: 1 } });

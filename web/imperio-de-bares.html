@@ -90,6 +90,17 @@
     background:linear-gradient(#2c231b,#1c1610); border:var(--b-panel) solid var(--borde); border-radius:var(--r-panel);
     touch-action:none; cursor:pointer; box-shadow:0 3px 0 var(--sh-oscuro); }
   #dpad button:active{ background:var(--madera); transform:translateY(2px); box-shadow:0 1px 0 var(--sh-oscuro); }
+  /* --- Banner de live-ops (evento/temporada) — chrome según ESTETICA.md --- */
+  #eventoBanner{ width:min(480px,92vw); margin:var(--sp-1) auto 0; display:block;
+    font-family:inherit; font-size:var(--t-texto); line-height:1.7; text-align:center;
+    background:var(--tinta); color:var(--oro); border:var(--b-control) solid var(--oro);
+    border-radius:var(--r-control); padding:var(--sp-1) var(--sp-3); cursor:pointer;
+    box-shadow:0 2px 0 var(--sh-oscuro); }
+  #eventoBanner:active{ transform:translateY(2px); box-shadow:none; }
+  #eventoBanner .cd{ color:var(--texto-atenuado); }
+  .pxp{ background:#120f0c; border:var(--b-control) solid var(--borde); border-radius:var(--r-chip);
+    height:12px; overflow:hidden; margin:var(--sp-1) 0 var(--sp-2); }
+  .pxp>div{ height:100%; background:var(--estrella); }
   /* --- Editor de ciudad (chrome según ESTETICA.md: tokens, sombra dura, radios 8/6) --- */
   #editorBar{ width:min(480px,92vw); margin:var(--sp-2) auto 0; background:var(--tinta);
     border:var(--b-panel) solid var(--oro); border-radius:var(--r-panel); padding:var(--sp-2);
@@ -203,6 +214,10 @@
       <button class="hbtn" id="btnEditor">🏗️</button>
     </span>
   </div>
+
+  <!-- Banner de live-ops: evento activo / temporada con cuenta atrás (servida por GET /api/eventos;
+       oculto sin conexión o sin nada activo). Clic → pase de temporada. -->
+  <button id="eventoBanner" style="display:none"></button>
 
   <canvas id="lienzo" width="480" height="320"></canvas>
 
@@ -424,7 +439,7 @@ let tutorialHecho=false, tutorialPaso=0; // ver sección TUTORIAL más abajo
 /* multiplicadores: prestigio (permanente) + boost temporal (×2, 30 min — ajustable por config
    remota CFG.balance; el tope espejo del servidor es MULT_BOOST_MAX en economySim.js) */
 function multPasivo(){ return Economia.multPasivo(estrellas); } // fórmula canónica (economia.js)
-function multTotal(){ return multPasivo() * (Date.now()<boostHasta?CFG.balance.boostMult:1); }
+function multTotal(){ return multPasivo() * (Date.now()<boostHasta?CFG.balance.boostMult:1) * multEvento; } // multEvento: live-ops (×1 sin evento)
 
 /* ---------- ENTRADAS ---------- */
 const teclas={up:false,down:false,left:false,right:false};
@@ -508,7 +523,7 @@ function construirCacheCiudad(){
   // 3) edificios y props (el arte es intercambiable: ver cabecera de ciudad-arte.js)
   CASAS.forEach(c=>ArteCiudad.dibujarCasa(ctxCache,{sx:c.x*TILE, sy:c.y*TILE, w:c.w*TILE, h:c.h*TILE, variante:c.variante}));
   DEF_BARES.forEach(b=>ArteCiudad.dibujarEdificioBar(ctxCache,{sx:b.x*TILE, sy:b.y*TILE, w:b.w*TILE, h:b.h*TILE,
-    color:b.color, abierto:b.abierto, puertaSx:b.doorX*TILE}));
+    color:b.colorEvento||b.color, abierto:b.abierto, puertaSx:b.doorX*TILE})); // colorEvento: bar_tematico live-ops
   for(const e of mapaActual.deco) if(e.t!=='casa') ArteCiudad.dibujarProp(ctxCache, e.t, e.x*TILE, e.y*TILE, e.v||0);
 }
 
@@ -633,9 +648,10 @@ function abrirTienda(){ modalActivo=abrirTienda;
   h+=`<div class="info">${L.tienda.infoComprar}</div>`;
   h+='<div class="seccion">'+L.tienda.aspectoJugador+'</div>';
   SKINS.forEach((s,i)=>{ const propia=skinsPropias.has(i), eq=skinActual===i;
+    const precio=precioCosmetico(s.coste); // descuento_cosmeticos de un evento live-ops, si lo hay
     h+=`<div class="fila"><span class="txt">🧑 ${s.nom}</span>`+
        (propia? `<button onclick="equiparSkin(${i})" ${eq?'disabled':''}>${eq?L.tienda.equipado:L.tienda.equipar}</button>`
-              : `<button class="btnGema" onclick="comprarSkin(${i})">💎 ${s.coste}</button>`)+`</div>`; });
+              : `<button class="btnGema" onclick="comprarSkin(${i})">💎 ${precio}${precio<s.coste?` <s style="opacity:.6">${s.coste}</s>`:''}</button>`)+`</div>`; });
   abrirModal(L.tienda.titulo, h); }
 /* Compras y anuncios pasan SIEMPRE por window.Monetizacion (monetizacion.js): hoy son los mismos
    stubs de siempre, mañana serán AdMob/Play Billing/StoreKit sin tocar estas funciones apenas.
@@ -653,7 +669,8 @@ function compartirRedes(){ if(compartidoHecho)return; compartidoHecho=true; gema
 function boostAnuncio(){ if(Date.now()<boostHasta)return; const b=event.target; b.textContent=L.tienda.viendo; b.disabled=true;
   Monetizacion.mostrarAnuncioRecompensado('boost').then(r=>{
     if(r.ok) boostHasta=Date.now()+CFG.balance.boostMinutos*60*1000; abrirTienda(); }); }
-function comprarSkin(i){ const s=SKINS[i]; if(gemas>=s.coste){ gemas-=s.coste; skinsPropias.add(i); skinActual=i; registrarProgresoCosmetico(); abrirTienda(); } }
+function comprarSkin(i){ const s=SKINS[i], precio=precioCosmetico(s.coste);
+  if(gemas>=precio){ gemas-=precio; skinsPropias.add(i); skinActual=i; registrarProgresoCosmetico(); abrirTienda(); } }
 function equiparSkin(i){ skinActual=i; abrirTienda(); }
 
 /* --- Renombrar / Decorar (💎) --- */
@@ -666,11 +683,13 @@ function aplicarRename(){ const v=$('nuevoNom').value.trim(); if(!v)return;
   if(gemas>=COSTE_RENOMBRE){ gemas-=COSTE_RENOMBRE; bares[barActual].nombre=v; registrarProgresoCosmetico(); cerrarModal(); refrescarPanel(); } }
 function abrirDecorar(){ modalActivo=abrirDecorar; const b=bares[barActual]; let h='<div class="seccion">'+L.decorar.estetica+'</div>';
   TEMAS.forEach((tm,i)=>{ const propio=temasPropios.has(i), eq=b.tema===i;
+    const precio=precioCosmetico(tm.coste); // descuento_cosmeticos de un evento live-ops, si lo hay
     h+=`<div class="fila"><span class="txt">🎨 ${tm.nom}</span>`+
       (propio? `<button onclick="equiparTema(${i})" ${eq?'disabled':''}>${eq?L.decorar.puesto:L.decorar.poner}</button>`
-             : `<button class="btnGema" onclick="comprarTema(${i})">💎 ${tm.coste}</button>`)+`</div>`; });
+             : `<button class="btnGema" onclick="comprarTema(${i})">💎 ${precio}${precio<tm.coste?` <s style="opacity:.6">${tm.coste}</s>`:''}</button>`)+`</div>`; });
   abrirModal(L.decorar.tituloPrefijo+b.nombre, h); }
-function comprarTema(i){ const tm=TEMAS[i]; if(gemas>=tm.coste){ gemas-=tm.coste; temasPropios.add(i); registrarProgresoCosmetico(); equiparTema(i); } }
+function comprarTema(i){ const tm=TEMAS[i], precio=precioCosmetico(tm.coste);
+  if(gemas>=precio){ gemas-=precio; temasPropios.add(i); registrarProgresoCosmetico(); equiparTema(i); } }
 function equiparTema(i){ const b=bares[barActual]; b.tema=i; panel.style.setProperty('--barbg',TEMAS[i].bg); abrirDecorar(); }
 
 /* --- Prestigio: La Reforma --- */
@@ -886,7 +905,9 @@ function abrirDiario(){ modalActivo=abrirDiario; const d=DIARIO[racha%DIARIO.len
   h+=`</div><div class="info">${L.diario.info}</div>`;
   abrirModal(L.diario.titulo, h); }
 function reclamarDiario(){ if(diarioHoy)return; const d=DIARIO[racha%DIARIO.length];
-  if(d.eur) dinero+=d.eur; if(d.gem) gemas+=d.gem; diarioHoy=true; racha++; abrirDiario(); }
+  if(d.eur) dinero+=d.eur; if(d.gem) gemas+=d.gem;
+  if(regaloEventoGemas>0){ gemas+=regaloEventoGemas; registrarProgresoGemas(regaloEventoGemas); } // regalo_diario del evento (solo gemas)
+  diarioHoy=true; racha++; abrirDiario(); }
 
 /* --- Offline (máx 10 h) --- */
 document.addEventListener('visibilitychange', ()=>{
@@ -956,6 +977,138 @@ async function cargarConfigRemota(){
 }
 cargarConfigRemota();
 
+/* ---------- LIVE-OPS (eventos + temporada, GET /api/eventos) ----------
+   El servidor DESCRIBE los eventos con datos (config/eventos.json del backend) y este intérprete
+   los aplica de forma GENÉRICA: no hay código por evento. Tipos de efecto soportados en
+   ARQUITECTURA-EVENTOS.md §1 — cualquier tipo desconocido se IGNORA (compatibilidad hacia
+   delante: el servidor puede inventar tipos nuevos sin romper clientes viejos).
+   La VERDAD (XP del pase, reclamos, cotas del ranking) vive siempre en el servidor; aquí solo
+   se pinta y se aplica la parte visual/local. */
+let EVENTOS={ activos:[], proximos:[], temporada:null };
+let desfaseReloj=0;                                  // ahoraServidor - ahoraCliente (cuenta atrás honesta)
+let multEvento=1, descuentoCosmeticos=0, regaloEventoGemas=0;
+let paseCliente=null;                                // espejo de state.pase (el servidor es la autoridad)
+const ahoraServidor=()=>Date.now()+desfaseReloj;
+const enVentana=(ev)=>{ const t=ahoraServidor(); return t>=Date.parse(ev.inicio)&&t<Date.parse(ev.fin); };
+const nombreDe=(obj)=> (obj&&(obj[idiomaActual]||obj.es))||'';
+
+async function cargarEventos(){
+  if(!CFG.flags.eventosActivos) return;
+  try{ const r=await api('GET','/eventos');
+    EVENTOS={ activos:r.activos||[], proximos:r.proximos||[], temporada:r.temporada||null };
+    desfaseReloj=(r.ahora||Date.now())-Date.now();
+    aplicarEventos();
+  }catch{ /* sin servidor: sin eventos (todo queda apagado) */ }
+}
+function aplicarEventos(){
+  multEvento=1; descuentoCosmeticos=0; regaloEventoGemas=0;
+  DEF_BARES.forEach(b=>b.colorEvento=null);
+  for(const ev of EVENTOS.activos.filter(enVentana)) for(const e of ev.efectos||[]){
+    switch(e.tipo){
+      case 'mult_ingresos': multEvento=Math.max(multEvento, Math.min(3, e.factor||1)); break;
+      case 'bar_tematico':
+        if(e.bar==='todos') DEF_BARES.forEach(b=>b.colorEvento=e.color);
+        else if(DEF_BARES[e.bar]) DEF_BARES[e.bar].colorEvento=e.color;
+        break;
+      case 'descuento_cosmeticos': descuentoCosmeticos=Math.max(descuentoCosmeticos, Math.min(70, e.porcentaje||0)); break;
+      case 'regalo_diario': regaloEventoGemas=Math.max(regaloEventoGemas, Math.min(50, e.gemas||0)); break;
+      case 'mision_evento': break;                   // se pintan en el modal del pase
+      default: break;                                // tipo desconocido → ignorar (compat)
+    }
+  }
+  construirCacheCiudad();                            // por si un bar_tematico cambió colores
+  actualizarBannerEvento();
+}
+function formatoRestante(ms){ if(ms<=0) return '0m';
+  const d=Math.floor(ms/86400000), h=Math.floor(ms/3600000)%24, m=Math.floor(ms/60000)%60;
+  return d>0?`${d}d ${h}h`:h>0?`${h}h ${m}m`:`${m}m`; }
+function actualizarBannerEvento(){
+  const b=$('eventoBanner'); const activos=EVENTOS.activos.filter(enVentana);
+  const t=EVENTOS.temporada;
+  let html='';
+  if(activos.length){ const ev=activos[0];
+    html=`${ev.icono||'🎉'} <b>${nombreDe(ev.nombre)}</b> · <span class="cd">${L.eventos.termina(formatoRestante(Date.parse(ev.fin)-ahoraServidor()))}</span>`; }
+  else if(t&&(t.activa||t.enGracia)&&enVentanaTemporada(t)){
+    html=`🏆 <b>${nombreDe(t.nombre)}</b> · <span class="cd">${L.eventos.termina(formatoRestante(Date.parse(t.fin)-ahoraServidor()))}</span>`; }
+  const visible=b.style.display!=='none';
+  if(!!html!==visible){ b.style.display=html?'':'none'; setTimeout(ajustarEscalaJuego,0); }
+  b.innerHTML=html;
+}
+const enVentanaTemporada=(t)=>ahoraServidor()<Date.parse(t.fin)+3*24*3600*1000; // fin + gracia de reclamo
+setInterval(()=>{ if(EVENTOS.activos.length||EVENTOS.temporada){ actualizarBannerEvento();
+  // caducidad en vivo: si un evento termina con el juego abierto, sus efectos se apagan solos
+  if(EVENTOS.activos.some(ev=>!enVentana(ev))){ EVENTOS.activos=EVENTOS.activos.filter(enVentana); aplicarEventos(); }
+} }, 1000);
+$('eventoBanner').onclick=()=>abrirPase();
+
+/* --- Pase de temporada (la autoridad es el servidor; esto solo pinta y llama) --- */
+function progresoClaseLocal(m){ // SOLO para pintar la barra; el reclamo lo recalcula el servidor
+  switch(m.clase){
+    case 'ritmo': return ingresosPorSeg()*multPasivo();
+    case 'nivel_fuente': { const f=m.fuente??4; let mx=0; DEF_BARES.forEach(b=>{ mx=Math.max(mx,(b.ups[f]&&b.ups[f].n)||0); }); return mx; }
+    case 'bares_abiertos': return DEF_BARES.filter(b=>b.abierto).length;
+    case 'estrellas': return estrellas;
+    case 'multiplicador': return multPasivo();
+    default: return 0;
+  }
+}
+function textoRecompensaPase(r){ if(!r) return '—';
+  if(r.tipo==='gemas') return L.eventos.recompensaGemas(r.cantidad);
+  if(r.tipo==='skin') return L.eventos.recompensaSkin((SKINS[r.id]&&SKINS[r.id].nom)||('#'+r.id));
+  return L.eventos.recompensaTema((TEMAS[r.id]&&TEMAS[r.id].nom)||('#'+r.id)); }
+function abrirPase(){ modalActivo=abrirPase;
+  const t=EVENTOS.temporada;
+  if(!t){ abrirModal(L.eventos.pase, `<div class="info">${online?L.eventos.sinTemporada:L.eventos.sinConexion}</div>`); return; }
+  const p=paseCliente&&paseCliente.id===t.id?paseCliente:{xp:0,misiones:[],reclamados:[],premium:false};
+  const xpMax=t.niveles[t.niveles.length-1].xp||1;
+  let h='';
+  if(t.enGracia&&!t.activa) h+=`<div class="info">${L.eventos.gracia}</div>`;
+  h+=`<div class="fila"><span class="txt">⭐ ${L.eventos.xp}</span><b>${p.xp}</b></div>
+      <div class="pxp"><div style="width:${Math.min(100,Math.round(100*p.xp/xpMax))}%"></div></div>`;
+  h+= p.premium ? `<div class="info">${L.eventos.premiumActivo}</div>`
+    : `<button class="mini btnGema" style="margin-bottom:var(--sp-2)" onclick="comprarPasePremium()">${L.eventos.comprarPremium(Monetizacion.PRODUCTOS.pase_premium.precio)}</button>`;
+  // misiones de evento activas (dan XP; verificadas en servidor al reclamar)
+  const conMisiones=EVENTOS.activos.filter(enVentana).flatMap(ev=>(ev.efectos||[])
+    .filter(e=>e.tipo==='mision_evento').map(m=>({ev,m})));
+  if(conMisiones.length && t.activa){
+    h+='<div class="seccion">🎯 '+L.eventos.misionesEvento+'</div>';
+    for(const {ev,m} of conMisiones){ const hecho=p.misiones.includes(`${ev.id}:${m.id}`);
+      const prog=Math.min(m.objetivo, progresoClaseLocal(m));
+      h+=`<div class="fila"><span class="txt">${nombreDe(m.texto)||m.id}</span><b>+${m.xp} XP</b>
+          <button class="btnGema" onclick="reclamarMisionEvento('${ev.id}','${m.id}')" ${hecho||prog<m.objetivo?'disabled':''}>${hecho?L.eventos.reclamado:L.eventos.reclamar}</button></div>`; }
+  }
+  h+='<div class="seccion">🎁 '+L.eventos.pase+'</div>';
+  t.niveles.forEach((n,i)=>{
+    const fila=(via,rec)=>{ if(!rec) return '';
+      const clave=`${i}${via[0]}`, hecho=p.reclamados.includes(clave);
+      const puede=p.xp>=n.xp && !hecho && (via==='free'||p.premium) && (t.activa||t.enGracia);
+      const etiqueta=via==='free'?L.eventos.gratis:(p.premium?L.eventos.premium:L.eventos.bloqueado);
+      return `<div class="fila"><span class="txt">${L.eventos.nivel(i)} · ${etiqueta} <span style="color:var(--texto-atenuado)">(${n.xp} XP)</span></span><b>${textoRecompensaPase(rec)}</b>
+        <button ${via==='premium'?'class="btnEst"':''} onclick="reclamarNivelPase(${i},'${via}')" ${puede?'':'disabled'}>${hecho?L.eventos.reclamado:L.eventos.reclamar}</button></div>`; };
+    h+=fila('free',n.free)+fila('premium',n.premium);
+  });
+  abrirModal(`🏆 ${nombreDe(t.nombre)||L.eventos.pase}`, h);
+}
+async function reclamarMisionEvento(evento,mision){
+  try{ const r=await api('POST','/pase/mision',{evento,mision}); paseCliente=r.pase; abrirPase(); }
+  catch{ abrirPase(); mostrarErrorPase(); } }
+async function reclamarNivelPase(nivel,via){
+  try{ const r=await api('POST','/pase/reclamar',{nivel,via}); paseCliente=r.pase;
+    const rec=r.recompensa;                          // aplicar la recompensa también en local
+    if(rec.tipo==='gemas') gemas+=rec.cantidad;
+    else if(rec.tipo==='skin') skinsPropias.add(rec.id);
+    else if(rec.tipo==='tema') temasPropios.add(rec.id);
+    abrirPase(); }
+  catch{ abrirPase(); mostrarErrorPase(); } }
+async function comprarPasePremium(){
+  const c=await Monetizacion.comprar('pase_premium'); if(!c.ok) return;
+  try{ const r=await api('POST','/pase/premium'); paseCliente=r.pase; abrirPase(); }
+  catch{ abrirPase(); mostrarErrorPase(); } }
+function mostrarErrorPase(){ const cuerpo=document.querySelector('#modal .cuerpo');
+  if(cuerpo){ const d=document.createElement('div'); d.className='info'; d.textContent=L.eventos.errorReclamo; cuerpo.prepend(d); } }
+const precioCosmetico=(coste)=>Math.max(1, Math.ceil(coste*(1-descuentoCosmeticos/100))); // descuento de evento
+cargarEventos();
+
 /* Serializar / aplicar partida (para nube y caché local).
    `ts` = cuándo se tomó esta foto: el servidor lo usa SOLO para decidir entre preferencias que no
    se pueden fusionar (nombre de un bar, tema/skin equipados) cuando dos dispositivos difieren —
@@ -974,6 +1127,7 @@ function aplicarEstado(s){ if(!s||s.v!==4) return false;
   skinsPropias.clear(); (s.skins||[0]).forEach(i=>skinsPropias.add(i));
   temasPropios.clear(); (s.temas||[0]).forEach(i=>temasPropios.add(i));
   misiones=s.misiones||null; tutorialHecho=!!s.tutorialHecho;
+  if(s.pase) paseCliente=s.pase; // espejo del pase (la autoridad es el servidor; aquí solo se pinta)
   (s.bares||[]).forEach((bs,i)=>{ const b=DEF_BARES[i]; if(!b)return; b.abierto=!!bs.ab; b.tema=bs.tema||0;
     if(bs.nom) b.nombre=bs.nom; (bs.n||[]).forEach((n,ui)=>{ if(b.ups[ui]) b.ups[ui].n=n; }); });
   // MIGRACIÓN SIN PÉRDIDA: partidas de antes de los mapas personalizados no traen s.mapa (o

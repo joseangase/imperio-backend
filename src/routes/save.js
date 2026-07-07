@@ -28,6 +28,10 @@ export function saveRouter(queries, config) {
     let total = req.body.totalGanado;
     if (state === undefined) return res.status(400).json({ error: 'state_requerido' });
     if (!numFinito(total)) return res.status(400).json({ error: 'totalGanado_invalido' });
+    // El pase de temporada es PROPIEDAD DEL SERVIDOR (lo escriben /pase/* y el hook de
+    // /missions/claim): se ignora cualquier `pase` que venga del cliente — si no, un state
+    // falsificado con {premium:true, xp:9999} entraría por la fusión (premium=OR, xp=max).
+    if (state && typeof state === 'object') delete state.pase;
 
     // Todo el ciclo leer-fusionar-escribir va en UNA transacción (BEGIN IMMEDIATE): con
     // node:sqlite (síncrono) dos peticiones no se intercalan dentro del handler, pero la
