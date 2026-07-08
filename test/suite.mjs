@@ -24,6 +24,7 @@ const BLOQUES = [
   ['recetario.mjs',    'recetario: catálogo, techo de bonus, descubrimiento verificado, server-owned, colecciones'],
   ['visitas.mjs',      'visitas de clan: anti-fuga de la proyección, autorización, propinas, likes'],
   ['sonido.mjs',       'audio/juice: fusión ts de las preferencias + tolerancia del registro central'],
+  ['bienvenida.mjs',   'bienvenida de vuelta: política de aparición (umbral/guards) y tablón de novedades sin spam'],
   ['sistema.mjs',      'recorrido END-TO-END de todo junto: registro→2 dispositivos→misión→evento→pase→clan→ranking→editar ciudad→reabrir'],
   ['seguridad.mjs',    'secretos hardcodeados + npm audit (producción)'],
 ];
