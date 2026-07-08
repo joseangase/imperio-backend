@@ -166,6 +166,11 @@ export function fusionarEstados(anterior, entrante) {
     racha: max(anterior.racha, entrante.racha),
     tutorialHecho: !!(anterior.tutorialHecho || entrante.tutorialHecho),
     skinActual: elegirPreferencia(anterior.skinActual, entrante.skinActual) ?? 0,
+    // Ajustes de audio (ARQUITECTURA-SONIDO.md §5): pura preferencia (no hay "más correcto"
+    // entre dos elecciones humanas) → gana el `state` con `ts` más reciente, como skinActual.
+    // Campo OPCIONAL: si ninguno lo trae, no se materializa (un cliente viejo no lo conoce).
+    ...(anterior.ajustes !== undefined || entrante.ajustes !== undefined
+      ? { ajustes: elegirPreferencia(anterior.ajustes, entrante.ajustes) ?? null } : {}),
     skins: unionArr(anterior.skins, entrante.skins),
     temas: unionArr(anterior.temas, entrante.temas),
     bares: fusionarBares(anterior.bares, entrante.bares, elegirPreferencia),

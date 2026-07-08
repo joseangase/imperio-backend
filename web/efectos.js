@@ -114,4 +114,57 @@
 
   raiz.Efectos = { pulso, oscurecer, mezclarColor, hexConAlpha, resplandor,
     crearFuenteHumo, actualizarHumo, dibujarHumo, dibujarPersona, dibujarRetrato, dibujarReceta };
+
+  /* ============================================================================
+     JUICE VISUAL (ver ARQUITECTURA-SONIDO.md §3): números flotantes, partículas y
+     confeti, con TOPE global de piezas y cola que descarta las más viejas. Sin DOM:
+     se dibuja sobre el mismo canvas del mundo. Coordenadas EN PANTALLA (no de mundo)
+     para números/partículas de la UI; el confeti cae por toda la pantalla.
+     ============================================================================ */
+  const MAX_PIEZAS = raiz.navigator && /Mobi|Android/i.test(raiz.navigator.userAgent) ? 60 : 140;
+  let piezas = [];  // {clase, x, y, vx, vy, edad, vida, ...}
+  const enCola = (p) => { if (piezas.length >= MAX_PIEZAS) {
+      // descarta la más vieja de la clase menos importante (confeti < particula < numero)
+      const prio = { confeti: 0, particula: 1, numero: 2 };
+      let idx = 0, peor = Infinity;
+      for (let i = 0; i < piezas.length; i++) { const s = prio[piezas[i].clase] * 1e6 - piezas[i].edad;
+        if (s < peor) { peor = s; idx = i; } }
+      piezas.splice(idx, 1);
+    } piezas.push(p); };
+
+  const Juice = {
+    numeroFlotante(x, y, texto, color = '#f2e9d8') {
+      enCola({ clase: 'numero', x, y, vy: -0.04, edad: 0, vida: 750, texto, color }); },
+    particulas(x, y, n = 8, color = '#e8b84b') {
+      for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2 + Math.random();
+        enCola({ clase: 'particula', x, y, vx: Math.cos(a) * (0.05 + Math.random() * 0.08),
+          vy: Math.sin(a) * (0.05 + Math.random() * 0.08) - 0.03, edad: 0, vida: 450 + Math.random() * 200, color }); } },
+    confeti(n = 40) {
+      const cols = ['#e8b84b', '#c0532f', '#5ad1e8', '#6a8f2f', '#f2e9d8', '#ffd35a'];
+      const cap = Math.min(n, MAX_PIEZAS - 10);
+      // coords normalizadas [0,1]; velocidades por MILISEGUNDO (frame-rate independiente): cae de
+      // arriba (~0) hasta pasar el borde en ~1.7 s con deriva y giro suaves.
+      for (let i = 0; i < cap; i++) enCola({ clase: 'confeti', x: Math.random(), y: -0.05 - Math.random() * 0.1,
+        vx: (Math.random() - 0.5) * 0.00012, vy: 0.0007 + Math.random() * 0.0005, edad: 0, vida: 1500 + Math.random() * 600,
+        color: cols[i % cols.length], giro: Math.random() * 6, vgiro: (Math.random() - 0.5) * 0.004 }); },
+    hayConfeti() { return piezas.some(p => p.clase === 'confeti'); },
+    actualizar(dt) {
+      for (const p of piezas) { p.edad += dt;
+        if (p.clase === 'confeti') { p.x += p.vx * dt; p.y += p.vy * dt; p.giro += p.vgiro * dt; }
+        else { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 0.00012 * dt; } }
+      piezas = piezas.filter(p => p.edad < p.vida); },
+    dibujar(g, W, H) {
+      for (const p of piezas) { const t = p.edad / p.vida, alpha = 1 - t;
+        if (p.clase === 'numero') { g.globalAlpha = Math.max(0, alpha);
+          g.font = "9px 'Press Start 2P', monospace"; g.textAlign = 'center';
+          g.fillStyle = 'rgba(0,0,0,.5)'; g.fillText(p.texto, p.x + 1, p.y + 1);
+          g.fillStyle = p.color; g.fillText(p.texto, p.x, p.y); g.textAlign = 'left'; }
+        else if (p.clase === 'particula') { g.globalAlpha = Math.max(0, alpha); g.fillStyle = p.color;
+          g.fillRect(p.x - 2, p.y - 2, 4, 4); }
+        else { g.globalAlpha = Math.max(0, alpha); g.fillStyle = p.color;   // confeti: coords normalizadas
+          g.save(); g.translate(p.x * W, p.y * H); g.rotate(p.giro); g.fillRect(-3, -4, 6, 8); g.restore(); } }
+      g.globalAlpha = 1; },
+    _piezas() { return piezas; },
+  };
+  raiz.Juice = Juice;
 })(typeof window !== 'undefined' ? window : globalThis);

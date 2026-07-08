@@ -34,6 +34,10 @@
 <script src="ciudad-modelo.js"></script>
 <script src="efectos.js"></script>
 <script src="ciudad-arte.js"></script>
+<!-- Vida sensorial (frontend, ver ARQUITECTURA-SONIDO.md): motor de audio por síntesis y el
+     registro central evento→sonido+juice. audio.js requiere un gesto del usuario para sonar. -->
+<script src="audio.js"></script>
+<script src="juice-registro.js"></script>
 <style>
   :root{
     /* Interfaz (paleta existente, sin cambios) */
@@ -140,6 +144,9 @@
     #controles{ order:3; align-self:center; }
   }
 
+  /* Juice: overlay fijo por encima de panel/modales (z-index 900), nunca captura eventos.
+     Su posición/tamaño la fija ajustarJuiceCanvas() para calzar con el canvas del mundo. */
+  #juiceCanvas{ position:fixed; z-index:900; pointer-events:none; image-rendering:pixelated; }
   #panelBar,#modal{ position:absolute; inset:0; display:none; flex-direction:column; overflow:hidden;
     border-radius:var(--r-panel); z-index:5; }
   #panelBar{ background:var(--barbg); border:var(--b-panel) solid var(--acento); }
@@ -235,6 +242,9 @@
   <div id="visitaBanner" style="display:none"></div>
 
   <canvas id="lienzo" width="480" height="320"></canvas>
+  <!-- Juice: capa transparente por ENCIMA de todo (panel, modales) para números flotantes,
+       partículas y confeti. No captura eventos. Ver ARQUITECTURA-SONIDO.md §3. -->
+  <canvas id="juiceCanvas"></canvas>
 
   <!-- Barra del EDITOR de ciudad (visible solo en modo editar; ver sección EDITOR del script).
        Solo toca terreno y colocaciones: jamás la economía/identidad de un bar. -->
@@ -468,6 +478,10 @@ const teclas={up:false,down:false,left:false,right:false};
 const MAPTECLA={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',w:'up',s:'down',a:'left',d:'right'};
 const enCampoTexto=()=>{ const el=document.activeElement; if(!el) return false;
   return el.tagName==='INPUT' || el.tagName==='TEXTAREA' || el.tagName==='SELECT' || el.isContentEditable; };
+// Audio opt-in respetuoso (política de autoplay): el AudioContext SOLO nace tras el primer
+// gesto del usuario. Un único listener que se autoretira al despertar el motor.
+function despertarAudioUnaVez(){ Audio.despertar(); removeEventListener('pointerdown',despertarAudioUnaVez); removeEventListener('keydown',despertarAudioUnaVez); }
+addEventListener('pointerdown',despertarAudioUnaVez); addEventListener('keydown',despertarAudioUnaVez);
 addEventListener('keydown',e=>{ if(enCampoTexto())return;
   if(e.key==='n'){ cicloVelocidad=cicloVelocidad===1?40:1; // debug: acelerar el ciclo día/noche para probarlo rápido
     console.log(cicloVelocidad>1?'🌙 Ciclo día/noche acelerado (×40)':'☀️ Ciclo día/noche a velocidad normal'); return; }
@@ -635,7 +649,9 @@ function refrescarPanel(){ const b=bares[barActual];
     fila.innerHTML=`<span class="ic">🔑</span><span class="txt">${L.bar.traspasoLocal}</span>`;
     const tPrecio=Math.round(b.traspaso*efT.descTraspasos); // BARRIO abarata traspasos
     const btn=document.createElement('button'); btn.textContent=fmt(tPrecio)+' €'; btn.disabled=dinero<tPrecio;
-    btn.onclick=()=>{ if(dinero>=tPrecio){ dinero-=tPrecio; b.abierto=true; gemas+=3; construirCacheCiudad(); refrescarPanel(); } };
+    btn.onclick=(ev)=>{ if(dinero>=tPrecio){ dinero-=tPrecio; b.abierto=true; gemas+=3; construirCacheCiudad();
+      const pos=posEnJuice(ev.currentTarget); Juego.evento('abrir_bar',{x:pos.x,y:pos.y}); refrescarPanel(); }
+      else Juego.evento('error'); };
     fila.appendChild(btn); cont.appendChild(fila); return; }
   $('servir').style.display='block'; acc.style.display='flex'; $('porClic').textContent=fmt(porClic(b)*multTotal());
   $('barInfo').textContent=L.bar.infoAbierto;
@@ -644,11 +660,14 @@ function refrescarPanel(){ const b=bares[barActual];
     const fila=document.createElement('div'); fila.className='fila';
     fila.innerHTML=`<span class="ic">${u.ic}</span><span class="txt">${u.nom} <span class="lv">${L.bar.nivelAbrev}${u.n}</span><br>${ef}</span>`;
     const btn=document.createElement('button'); btn.textContent=fmt(coste)+' €'; btn.disabled=dinero<coste;
-    btn.onclick=()=>{ const c=costeActual(u); if(dinero>=c){ dinero-=c; u.n++; registrarProgresoMejora(); avanzarTutorialSi(4); refrescarPanel(); } };
+    btn.onclick=(ev)=>{ const c=costeActual(u); if(dinero>=c){ dinero-=c; u.n++; registrarProgresoMejora();
+      const pos=posEnJuice(ev.currentTarget); Juego.evento('mejora',{x:pos.x,y:pos.y}); avanzarTutorialSi(4); refrescarPanel(); }
+      else Juego.evento('error'); };
     fila.appendChild(btn); cont.appendChild(fila); }); }
 $('servir').onclick=()=>{ const b=bares[barActual]; if(b&&b.abierto){ const p=porClic(b)*multTotal(); dinero+=p; totalGanado+=p; totalRun+=p;
   registrarProgresoServir(barActual, p);
   progresoPedido(b.base-1,'sirve',1); progresoPedido(b.base-1,'gana',p); // pedidos de la hora punta
+  const pos=posEnJuice($('servir')); Juego.evento('servir',{x:pos.x,y:pos.y-20,texto:fmt(p)}); // sonido + número
   avanzarTutorialSi(3); } };
 $('salir').onclick=salirBar;
 
@@ -669,6 +688,13 @@ function abrirTienda(){ modalActivo=abrirTienda;
       h+=`<div class="fila"><span class="txt">${L.tienda.instalarApp}</span><button onclick="instalarApp()">${L.tienda.instalar}</button></div>`;
     if(Notificaciones.soportadas() && CFG.flags.notificacionesActivas){ const perm=Notificaciones.permiso(), notifOk=Notificaciones.activadas();
       h+=`<div class="fila"><span class="txt">${L.tienda.notificaciones}</span><button onclick="activarNotificaciones()" ${notifOk||perm==='denied'?'disabled':''}>${notifOk?L.tienda.notifActivadas:(perm==='denied'?L.tienda.notifDenegadas:L.tienda.activar)}</button></div>`; }
+  }
+  // Sección Sonido: efectos/ambiente/volumen (persistentes; ver ARQUITECTURA-SONIDO.md).
+  { const a=Audio.prefs;
+    h+='<div class="seccion">'+L.tienda.sonido+'</div>';
+    h+=`<div class="fila"><span class="txt">${L.tienda.efectos}</span><button onclick="alternarEfectos()">${a.efectos?L.tienda.desactivar:L.tienda.activar2}</button></div>`;
+    h+=`<div class="fila"><span class="txt">${L.tienda.musica}</span><button onclick="alternarMusica()">${a.musica?L.tienda.desactivar:L.tienda.activar2}</button></div>`;
+    h+=`<div class="fila"><span class="txt">${L.tienda.volumen}</span><input type="range" min="0" max="100" value="${Math.round(a.audioVol*100)}" oninput="ajustarVolumen(this.value)" style="flex:1;max-width:120px"></div>`;
   }
   h+='<div class="seccion">'+L.tienda.conseguirGemas+'</div>';
   PACKS.forEach((p,i)=>{ h+=`<div class="fila"><span class="txt">💎 ${p.g} ${L.tienda.gemas}</span>
@@ -777,6 +803,7 @@ function hacerReforma(){ const gan=estrellasSiReforma(); if(gan<1)return;
   talentos={gen:(talentos.gen||0)+1, gastados:[]}; recalcularTalentos(); // RESPEC gratis en cada Reforma
   DEF_BARES.forEach((b,i)=>{ b.abierto=i===0; b.ups=upsDe(i); });
   construirCacheCiudad();
+  Juego.evento('reforma'); // fanfarria + confeti
   if(escena==='bar') salirBar(); cerrarModal(); }
 
 /* --- TUTORIAL de bienvenida (solo hasta completarlo o saltarlo, una vez por cuenta) ---------
@@ -1017,12 +1044,12 @@ async function seccionClanHtml(){
 }
 async function aportarClanUI(){ const v=parseInt($('clanAporte').value,10); if(!(v>0))return;
   try{ const r=await api('POST','/clans/aportar',{cantidad:v});
-    if(r.state) dinero=Math.max(0,Number(r.state.dinero)||0); // el servidor ya cobró el aporte
-  }catch{} abrirRanking(); }
+    if(r.state){ dinero=Math.max(0,Number(r.state.dinero)||0); Juego.evento('moneda'); } // el servidor ya cobró el aporte
+  }catch{ Juego.evento('error'); } abrirRanking(); }
 async function reclamarSemanalClanUI(){
   try{ const r=await api('POST','/clans/recompensa-semanal');
-    if(r.state){ gemas=Math.max(0,Number(r.state.gemas)||0); registrarProgresoGemas(r.gemas||0); }
-  }catch{} abrirRanking(); }
+    if(r.state){ gemas=Math.max(0,Number(r.state.gemas)||0); registrarProgresoGemas(r.gemas||0); Juego.evento('pedido_ok'); }
+  }catch{ Juego.evento('error'); } abrirRanking(); }
 async function crearClanUI(){ const n=$('clanNombre').value.trim(); if(n.length<3)return;
   try{ await api('POST','/clans',{name:n}); }catch{} abrirRanking(); }
 async function unirseClanUI(id){ try{ await api('POST',`/clans/${id}/join`); }catch{} abrirRanking(); }
@@ -1037,7 +1064,7 @@ function abrirDiario(){ modalActivo=abrirDiario; const d=DIARIO[racha%DIARIO.len
 function reclamarDiario(){ if(diarioHoy)return; const d=DIARIO[racha%DIARIO.length];
   if(d.eur) dinero+=d.eur; if(d.gem) gemas+=d.gem;
   if(regaloEventoGemas>0){ gemas+=regaloEventoGemas; registrarProgresoGemas(regaloEventoGemas); } // regalo_diario del evento (solo gemas)
-  diarioHoy=true; racha++; abrirDiario(); }
+  Juego.evento('moneda'); diarioHoy=true; racha++; abrirDiario(); }
 
 /* --- Offline (máx 10 h) --- */
 document.addEventListener('visibilitychange', ()=>{
@@ -1050,7 +1077,7 @@ document.addEventListener('visibilitychange', ()=>{
   }
   else{ Notificaciones.cancelarBoteLleno(); const seg=(Date.now()-ultimaActividad)/1000;
     if(seg>10){ const g=Math.floor(ingresosPorSeg()*Math.min(seg,CFG.balance.topeOfflineHoras*3600+efT.topeOfflineExtraSeg)*multPasivo()); // IMPERIO alarga el tope
-      if(g>0){ dinero+=g; totalGanado+=g; totalRun+=g; modalActivo=null; abrirModal(L.bienvenida.titulo,
+      if(g>0){ dinero+=g; totalGanado+=g; totalRun+=g; modalActivo=null; Juego.evento('moneda'); abrirModal(L.bienvenida.titulo,
         `<div class="info">${L.bienvenida.info}</div>
          <div class="fila"><span class="ic">💰</span><span class="txt">${L.bienvenida.hasGanado}</span><b>${fmt(g)} €</b></div>`); } }
     ultimaActividad=Date.now(); } });
@@ -1230,8 +1257,8 @@ async function reclamarNivelPase(nivel,via){
     if(rec.tipo==='gemas') gemas+=rec.cantidad;
     else if(rec.tipo==='skin') skinsPropias.add(rec.id);
     else if(rec.tipo==='tema') temasPropios.add(rec.id);
-    abrirPase(); }
-  catch{ abrirPase(); mostrarErrorPase(); } }
+    Juego.evento('pase_nivel'); abrirPase(); }
+  catch{ Juego.evento('error'); abrirPase(); mostrarErrorPase(); } }
 async function comprarPasePremium(){
   const c=await Monetizacion.comprar('pase_premium'); if(!c.ok) return;
   try{ const r=await api('POST','/pase/premium'); paseCliente=r.pase; abrirPase(); }
@@ -1254,6 +1281,7 @@ function serializarEstado(){ return { v:4, ts:Date.now(), dinero, gemas, estrell
   mapa: (modoEditor&&mapaOriginalEditor)?mapaOriginalEditor:mapaActual,
   plantilla, exPlantilla, // empleados: el servidor sanea (existencia suya, asignación nuestra)
   talentos,               // árbol de prestigio: el servidor sanea contra las estrellas plausibles
+  ajustes: Audio.prefs,   // preferencias de audio: pura preferencia (fusión por ts, como skinActual)
   bares: DEF_BARES.map(b=>({ ab:b.abierto, tema:b.tema, nom:b.nombre, n:b.ups.map(u=>u.n) })) }; }
 function aplicarEstado(s){ if(!s||s.v!==4) return false;
   dinero=s.dinero||0; gemas=s.gemas||0; estrellas=s.estrellas||0; boostHasta=s.boostHasta||0;
@@ -1262,6 +1290,7 @@ function aplicarEstado(s){ if(!s||s.v!==4) return false;
   temasPropios.clear(); (s.temas||[0]).forEach(i=>temasPropios.add(i));
   misiones=s.misiones||null; tutorialHecho=!!s.tutorialHecho;
   if(s.pase) paseCliente=s.pase; // espejo del pase (la autoridad es el servidor; aquí solo se pinta)
+  if(s.ajustes) Audio.adoptar(s.ajustes); // preferencias de audio sincronizadas (ya fusionadas por ts)
   Personal.migrarPlantilla(s);   // partidas de antes de los empleados: camareros→plantilla (canónico)
   plantilla=Array.isArray(s.plantilla)?s.plantilla:[]; exPlantilla=Array.isArray(s.exPlantilla)?s.exPlantilla:[];
   recalcularMultsPersonal();
@@ -1610,8 +1639,9 @@ async function abrirCandidatos(){ modalActivo=abrirCandidatos;
 
 async function ficharCandidato(idx){
   try{ const r=await api('POST','/personal/fichar',{idx});
-    if(r.state){ aplicarEstado(r.state); registrarProgresoFichaje(); } }
-  catch(e){ /* sin red o sin dinero/hueco: el modal se repinta con la verdad */ }
+    if(r.state){ aplicarEstado(r.state); registrarProgresoFichaje(); Juego.evento('mejora'); }
+    else Juego.evento('error'); }
+  catch(e){ Juego.evento('error'); /* sin red o sin dinero/hueco: el modal se repinta con la verdad */ }
   abrirCandidatos(); }
 function registrarProgresoFichaje(){ if(misiones&&misiones.progresoDiario)
   misiones.progresoDiario.fichajesHoy=(misiones.progresoDiario.fichajesHoy||0)+0; } // el servidor ya lo contó; el espejo llega en r.state
@@ -1631,6 +1661,7 @@ function refrescarPunta(){
   if(p && (!puntaActual || puntaActual.slot!==p.slot)){       // arranca una ráfaga nueva
     pedidoProgreso=0; pedidoReclamado=false;
     pedidoObjetivo=p.pedido ? Economia.objetivoPedido(p.pedido, serializarEstado(), p.barIdx) : null;
+    Juego.evento('punta_on'); // aviso sonoro (la vibración sigue atada al permiso de recordatorios)
     if(Notificaciones.activadas() && navigator.vibrate) try{ navigator.vibrate(80); }catch{}
   }
   if(!p && puntaActual){ pedidoObjetivo=null; }               // termina
@@ -1656,7 +1687,8 @@ function progresoPedido(barIdx, tipo, cantidad){   // lo llaman el clic de servi
 async function reclamarPedido(){
   if(pedidoReclamado) return; pedidoReclamado=true;
   try{ const r=await api('POST','/pedidos/reclamar',{slot:puntaActual.slot});
-    if(r.state) aplicarEstado(r.state);            // premio server-side: €, gema, XP, contador misión 16
+    if(r.state){ aplicarEstado(r.state);           // premio server-side: €, gema, XP, contador misión 16
+      const pos=posEnJuice($('puntaBanner')); Juego.evento('pedido_ok',{x:pos.x,y:pos.y}); }
   }catch{ /* forzada con _forzarPunta o sin red: el servidor manda (documentado) */ }
 }
 /* Debug (HANDOFF): fuerza una ráfaga visual YA en el bar 0 (el reclamo del pedido forzado lo
@@ -1707,6 +1739,7 @@ async function chequearRecetas(){ // detecta condiciones cumplidas y pide el sel
 function mostrarToastReceta(receta, coleccion){
   const el=$('puntaBanner'); el.style.display='';
   el.innerHTML=L.recetario.toast(receta.nombre)+(coleccion?('<br>'+L.recetario.coleccionHecha(L.recetario.colecciones[coleccion])):'');
+  Juego.evento(coleccion?'coleccion':'receta'); // colección completa = celebración con confeti
   setTimeout(()=>{ ultimoSegPunta=0; refrescarPunta(); }, 4000); // a los 4s el banner vuelve a su vida normal
   if(coleccion) setTimeout(()=>abrirRecetario(), 800);          // celebración: abre el libro
 }
@@ -1734,9 +1767,9 @@ function pintarBannerVisita(){ const el=$('visitaBanner'); if(!modoVisita){el.st
     <button onclick="salirVisita()">↩ ${L.visita.volver}</button>`;
   el.style.display=''; }
 async function darLike(){ try{ const r=await api('POST','/visita/'+visitaId+'/like');
-  visitaDatos.yaMeGusta=true; visitaDatos.likes=r.likes; pintarBannerVisita(); }catch{} }
+  visitaDatos.yaMeGusta=true; visitaDatos.likes=r.likes; Juego.evento('ui'); pintarBannerVisita(); }catch{} }
 async function darPropina(){ try{ const r=await api('POST','/visita/'+visitaId+'/propina');
-  visitaDatos.yaPropinaHoy=true; if(r.state) gemas=Math.max(0,Number(r.state.gemas)||0); pintarBannerVisita(); }catch{ visitaDatos.yaPropinaHoy=true; pintarBannerVisita(); } }
+  visitaDatos.yaPropinaHoy=true; if(r.state){ gemas=Math.max(0,Number(r.state.gemas)||0); Juego.evento('propina'); } pintarBannerVisita(); }catch{ visitaDatos.yaPropinaHoy=true; pintarBannerVisita(); } }
 function salirVisita(){ if(!modoVisita)return;
   modoVisita=false; $('visitaBanner').style.display='none';
   visitaSnapshot.bares.forEach((bv,i)=>{ const b=DEF_BARES[i]; b.abierto=bv.ab; b.tema=bv.tema; b.nombre=bv.nom; });
@@ -1754,6 +1787,12 @@ addEventListener('beforeinstallprompt', e=>{ e.preventDefault(); promptInstalaci
 function instalarApp(){ if(!promptInstalacion)return; const p=promptInstalacion;
   p.prompt(); p.userChoice.finally(()=>{ promptInstalacion=null; if(modalActivo===abrirTienda) abrirTienda(); }); }
 async function activarNotificaciones(){ await Notificaciones.pedirPermiso(); abrirTienda(); }
+// Ajustes de audio: aplican al instante, persisten (localStorage) y viajan en state.ajustes.
+function alternarEfectos(){ Audio.despertar(); Audio.setEfectos(!Audio.prefs.efectos); if(Audio.prefs.efectos) Juego.evento('ui'); guardarNube(); abrirTienda(); }
+function alternarMusica(){ Audio.despertar(); Audio.setMusica(!Audio.prefs.musica); guardarNube(); abrirTienda(); }
+let _volTimer=null;
+function ajustarVolumen(v){ Audio.despertar(); Audio.setVolumen(v/100); Juego.evento('ui');
+  clearTimeout(_volTimer); _volTimer=setTimeout(guardarNube,600); } // guarda tras soltar (no en cada píxel)
 if(location.protocol.startsWith('http') && 'serviceWorker' in navigator)
   addEventListener('load', ()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 
@@ -1767,7 +1806,28 @@ function bucle(ahora){ const dt=Math.min(ahora-ultimo,50); ultimo=ahora;
     else { intentarPaso(); actualizarPaso(dt); }
     dibujarMundo(dt);
   } dibujarHUD();
+  dibujarJuice(dt);
   requestAnimationFrame(bucle); }
+
+// Capa de juice: se dibuja SIEMPRE (mundo, bar, modales) sobre el canvas overlay. Barato: si
+// no hay piezas, solo un clearRect (y ni eso si ya estaba limpio).
+const juiceCv=$('juiceCanvas'), juiceCtx=juiceCv.getContext('2d'); let juiceLimpio=true;
+function ajustarJuiceCanvas(){ const r=cv.getBoundingClientRect();
+  juiceCv.style.left=r.left+'px'; juiceCv.style.top=r.top+'px';
+  juiceCv.style.width=r.width+'px'; juiceCv.style.height=r.height+'px';
+  juiceCv.width=Math.max(1,Math.round(r.width)); juiceCv.height=Math.max(1,Math.round(r.height)); }
+function dibujarJuice(dt){ Juice.actualizar(dt);
+  const piezas=Juice._piezas();
+  if(!piezas.length){ if(!juiceLimpio){ juiceCtx.clearRect(0,0,juiceCv.width,juiceCv.height); juiceLimpio=true; } return; }
+  juiceCtx.clearRect(0,0,juiceCv.width,juiceCv.height);
+  Juice.dibujar(juiceCtx, juiceCv.width, juiceCv.height); juiceLimpio=false; }
+addEventListener('resize', ajustarJuiceCanvas); ajustarJuiceCanvas();
+// Centro de un elemento (o evento) en coordenadas del canvas de juice (para números/partículas).
+function posEnJuice(elOrEvt){ const jr=juiceCv.getBoundingClientRect();
+  const esc=juiceCv.width/jr.width;
+  let cx,cy; if(elOrEvt&&elOrEvt.getBoundingClientRect){ const r=elOrEvt.getBoundingClientRect(); cx=r.left+r.width/2; cy=r.top+r.height/2; }
+  else { cx=elOrEvt.clientX; cy=elOrEvt.clientY; }
+  return { x:(cx-jr.left)*esc, y:(cy-jr.top)*esc }; }
 requestAnimationFrame(bucle);
 
 /* 💾 GUARDADO (al alojar la app, con localStorage): dinero, gemas, estrellas, totalGanado,

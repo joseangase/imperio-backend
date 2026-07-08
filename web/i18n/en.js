@@ -73,6 +73,12 @@ window.IDIOMAS.en = {
     notificaciones: '🔔 Remind me when my tank is full',
     notifActivadas: 'Enabled',
     notifDenegadas: 'Blocked by the browser',
+    sonido: '🔊 Sound',
+    efectos: 'Sound effects',
+    musica: 'Bar ambience',
+    volumen: 'Volume',
+    activar2: 'On',
+    desactivar: 'Off',
   },
   notificaciones: {
     boteLlenoTitulo: '🍺 Your tank is full!',
