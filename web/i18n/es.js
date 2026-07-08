@@ -78,6 +78,7 @@ window.IDIOMAS.es = {
     volumen: 'Volumen',
     activar2: 'Activar',
     desactivar: 'Desactivar',
+    resumenVuelta: '📋 Resumen al volver',
   },
   notificaciones: {
     boteLlenoTitulo: '🍺 ¡Tu bote está lleno!',
@@ -277,6 +278,17 @@ window.IDIOMAS.es = {
     titulo: '¡Bienvenido de vuelta!',
     info: 'Mientras no estabas, tus bares produjeron (máx. 10 h acumuladas; conéctate a diario para no perder producción).',
     hasGanado: 'Has ganado',
+    ir: 'Ir',
+    lineas: {
+      offline: () => 'Ganado mientras no estabas 💤',
+      offlineTope: () => '🔝 ¡Tope de horas alcanzado! Ganado offline',
+      candidatos: (n) => `Nuevos candidatos para fichar (${n})`,
+      misiones: (n) => `${n} ${n === 1 ? 'misión diaria lista' : 'misiones diarias listas'} para reclamar`,
+      diario: () => 'Tu recompensa diaria te espera',
+      evento: (nom) => nom ? `Evento activo: ${nom}` : 'Hay un evento activo',
+      clan: (pct) => `El bote de tu clan está al ${pct}% de la meta`,
+      punta: (min) => `Hora punta en ~${min} min`,
+    },
   },
   compartir: {
     invitar: '¡Monta tu imperio de bares conmigo!',

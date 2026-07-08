@@ -38,6 +38,8 @@
      registro central evento→sonido+juice. audio.js requiere un gesto del usuario para sonar. -->
 <script src="audio.js"></script>
 <script src="juice-registro.js"></script>
+<!-- Bienvenida de vuelta: política de aparición + tablón de novedades (lógica pura, testable). -->
+<script src="bienvenida.js"></script>
 <style>
   :root{
     /* Interfaz (paleta existente, sin cambios) */
@@ -695,6 +697,7 @@ function abrirTienda(){ modalActivo=abrirTienda;
     h+=`<div class="fila"><span class="txt">${L.tienda.efectos}</span><button onclick="alternarEfectos()">${a.efectos?L.tienda.desactivar:L.tienda.activar2}</button></div>`;
     h+=`<div class="fila"><span class="txt">${L.tienda.musica}</span><button onclick="alternarMusica()">${a.musica?L.tienda.desactivar:L.tienda.activar2}</button></div>`;
     h+=`<div class="fila"><span class="txt">${L.tienda.volumen}</span><input type="range" min="0" max="100" value="${Math.round(a.audioVol*100)}" oninput="ajustarVolumen(this.value)" style="flex:1;max-width:120px"></div>`;
+    h+=`<div class="fila"><span class="txt">${L.tienda.resumenVuelta}</span><button onclick="alternarBienvenida()">${a.sinBienvenida?L.tienda.activar2:L.tienda.desactivar}</button></div>`;
   }
   h+='<div class="seccion">'+L.tienda.conseguirGemas+'</div>';
   PACKS.forEach((p,i)=>{ h+=`<div class="fila"><span class="txt">💎 ${p.g} ${L.tienda.gemas}</span>
@@ -1076,11 +1079,85 @@ document.addEventListener('visibilitychange', ()=>{
       {titulo:'Imperio de Bares', cuerpo:''}, CFG.balance.topeOfflineHoras*3600*1000);
   }
   else{ Notificaciones.cancelarBoteLleno(); const seg=(Date.now()-ultimaActividad)/1000;
-    if(seg>10){ const g=Math.floor(ingresosPorSeg()*Math.min(seg,CFG.balance.topeOfflineHoras*3600+efT.topeOfflineExtraSeg)*multPasivo()); // IMPERIO alarga el tope
-      if(g>0){ dinero+=g; totalGanado+=g; totalRun+=g; modalActivo=null; Juego.evento('moneda'); abrirModal(L.bienvenida.titulo,
-        `<div class="info">${L.bienvenida.info}</div>
-         <div class="fila"><span class="ic">💰</span><span class="txt">${L.bienvenida.hasGanado}</span><b>${fmt(g)} €</b></div>`); } }
+    if(seg>10) regresoOffline(seg);
     ultimaActividad=Date.now(); } });
+// Regreso del idle: aplica el dinero offline (fórmula INTACTA de siempre) y, si procede, muestra
+// la bienvenida que PRESENTA ese mismo `g` (nunca recalcula). Named para poder simularlo en debug.
+function regresoOffline(seg){
+  const topeSeg=CFG.balance.topeOfflineHoras*3600+efT.topeOfflineExtraSeg; // IMPERIO alarga el tope
+  const g=Math.floor(ingresosPorSeg()*Math.min(seg,topeSeg)*multPasivo()); // CÁLCULO INTACTO
+  if(g<=0) return 0;
+  dinero+=g; totalGanado+=g; totalRun+=g;                                  // se aplica EXACTAMENTE como siempre
+  if(Bienvenida.debeMostrar({segAusente:seg, umbral:UMBRAL_BIENVENIDA, tutorialHecho, gananciaOffline:g,
+      sinBienvenida:Audio.prefs.sinBienvenida}))
+    mostrarBienvenida(g, seg, seg>=topeSeg);                              // el modal solo presenta `g`
+  return g;
+}
+/* Debug (HANDOFF): simula una ausencia de N minutos SIN esperar. Aplica el mismo cálculo y
+   pantalla que el regreso real; devuelve el € aplicado (== el que muestra el contador). */
+window._simularAusencia=(min=30)=>regresoOffline(min*60);
+const UMBRAL_BIENVENIDA=600; // 10 min (ARQUITECTURA-BIENVENIDA.md). Cambiar aquí para probar.
+
+/* Recolecta las novedades PENDIENTES (todo local salvo el bote del clan, best-effort con el
+   endpoint existente) y pinta el modal con contador animado y deep-links. NO toca economía. */
+function misionesDiariasPorReclamar(){
+  if(!misiones||!misiones.reclamadasDiarias) return 0;
+  const {ids,fuenteMision6}=idsMisionesDelDia(misiones.fecha); let n=0;
+  for(const id of ids){ const {objetivo}=objetivoYRecompensa(id, misiones.snapshotDiario, {periodo:'diaria'});
+    const prog=progresoDeMision(id,'diaria',fuenteMision6);
+    const esLogro=(id===13||id===14);
+    const reclamada=esLogro? misiones.logros.reclamados.includes(id) : misiones.reclamadasDiarias.includes(id);
+    if(prog>=objetivo && !reclamada) n++; }
+  return n;
+}
+function proximaPuntaEnSeg(){ // segundos hasta la próxima ráfaga (este slot o el siguiente), o null
+  const baresMin=DEF_BARES.map(b=>({ab:b.abierto})); const ahora=Date.now()/1000;
+  for(const slot of [Economia.slotDe(Date.now()), Economia.slotDe(Date.now())+1]){
+    const p=Economia.puntaDelSlot(slot, baresMin, {largas:puntasLargas});
+    if(p && p.inicioSeg>ahora) return p.inicioSeg-ahora;
+    if(p && ahora>=p.inicioSeg && ahora<p.finSeg) return 0; // ya activa
+  }
+  return null;
+}
+async function mostrarBienvenida(g, seg, topeAlcanzado){
+  modalActivo=null;
+  const bolsa=Personal.bolsaDelDia();
+  const candidatosNuevos=bolsa.filter(c=>!plantilla.some(e=>e.id===c.id)&&!exPlantilla.includes(c.id)).length;
+  const huecosLibres=Personal.huecosTotales(DEF_BARES.map(b=>({ab:b.abierto,n:b.ups.map(u=>u.n)})))-plantilla.length;
+  const evAct=EVENTOS.activos.filter(enVentana)[0];
+  const puntaEnSeg=proximaPuntaEnSeg();
+  const datos={ gananciaOffline:g, topeAlcanzado,
+    candidatosNuevos, huecosLibres,
+    misionesPorReclamar:misionesDiariasPorReclamar(),
+    diarioPendiente:!diarioHoy,
+    eventoActivo:!!evAct, eventoNombre:evAct?(evAct.nombre[idiomaActual]||evAct.nombre.es||''):'',
+    puntaEnSeg: (puntaEnSeg!=null && puntaEnSeg<=600)?puntaEnSeg:null };
+  // Bote del clan cerca de la meta: único dato no-local (endpoint EXISTENTE, best-effort).
+  if(token){ try{ const m=await api('GET','/clans/mio');
+    const pct=Math.round(100*m.objetivo.progreso/Math.max(1,m.objetivo.meta));
+    if(pct>=70 && m.objetivo.progreso<m.objetivo.meta){ datos.clanCercaMeta=true; datos.clanPct=pct; }
+  }catch{} }
+  const lineas=Bienvenida.novedades(datos);
+  let h=`<div class="info">${L.bienvenida.info}</div>`;
+  lineas.forEach(ln=>{ const txt=L.bienvenida.lineas[ln.i18nKey](...ln.args);
+    if(ln.tipo==='offline'){ // el importe es un CONTADOR animado (empieza en 0), el texto es la etiqueta
+      h+=`<div class="fila"><span class="ic">${ln.icono}</span><span class="txt">${txt}</span><b id="bvOffline">0 €</b></div>`;
+    } else { const boton = ln.accion ? `<button onclick="irBienvenida('${ln.accion}')">${L.bienvenida.ir}</button>` : '';
+      h+=`<div class="fila"><span class="ic">${ln.icono}</span><span class="txt">${txt}</span>${boton}</div>`; }
+  });
+  abrirModal(L.bienvenida.titulo, h);
+  Juego.evento('pedido_ok'); // ta-chán suave al abrir (respeta ajustes de audio)
+  animarContador(g);
+}
+function irBienvenida(accion){ cerrarModal(); if(typeof window[accion]==='function') window[accion](); }
+function animarContador(g){ const el=$('bvOffline'); if(!el) return;
+  const dur=800, ini=performance.now(); let ultimoTick=0;
+  function paso(t){ const p=Math.min(1,(t-ini)/dur); const e=1-Math.pow(1-p,3); // easeOutCubic
+    const val=Math.floor(g*e); el.textContent=fmt(val)+' €';
+    if(t-ultimoTick>140 && p<1){ Juego.evento('moneda'); ultimoTick=t; } // moneda cayendo, throttled
+    if(p<1) requestAnimationFrame(paso); else el.textContent=fmt(g)+' €'; }
+  requestAnimationFrame(paso);
+}
 
 /* ---------- HUD ---------- */
 function dibujarHUD(){ $('dinero').textContent=fmt(dinero); $('porSeg').textContent=fmt(ingresosPorSeg()*multTotal());
@@ -1793,6 +1870,7 @@ function alternarMusica(){ Audio.despertar(); Audio.setMusica(!Audio.prefs.music
 let _volTimer=null;
 function ajustarVolumen(v){ Audio.despertar(); Audio.setVolumen(v/100); Juego.evento('ui');
   clearTimeout(_volTimer); _volTimer=setTimeout(guardarNube,600); } // guarda tras soltar (no en cada píxel)
+function alternarBienvenida(){ Audio.setBienvenida(Audio.prefs.sinBienvenida); Juego.evento('ui'); guardarNube(); abrirTienda(); } // toggle: mostrar⇄no mostrar
 if(location.protocol.startsWith('http') && 'serviceWorker' in navigator)
   addEventListener('load', ()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 

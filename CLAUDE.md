@@ -357,6 +357,14 @@ en local.
   volumen) persistentes en localStorage + state.ajustes (opcional, ts-merge). Ver
   ARQUITECTURA-SONIDO.md y HANDOFF-SONIDO.md.
 
+- **BIENVENIDA DE VUELTA (rama `feature/bienvenida`, 2026-07-07)** — pantalla de regreso del
+  idle: el cálculo offline queda INTACTO (extraído a regresoOffline(); el modal solo presenta
+  el mismo `g` — shown === applied, verificado). web/bienvenida.js (lógica pura: debeMostrar con
+  umbral 10min + guards de onboarding/preferencia, novedades sin spam capadas a 5). Modal con
+  contador animado + líneas con deep-link (candidatos/misiones/racha/evento/clan/punta), sonido
+  por el registro central, preferencia "Resumen al volver" en ajustes. Debug _simularAusencia(min).
+  Ver ARQUITECTURA-BIENVENIDA.md y HANDOFF-BIENVENIDA.md.
+
 ## Próximas tareas (por prioridad)
 1. El dueño: revisar la rama `integracion` — AHORA CON LAS 11 FEATURES (2ª ronda del
    2026-07-07: personal, talentos, horas-punta, recetario y visitas fusionadas encima, cero
