@@ -90,9 +90,13 @@ try {
   // 6) CLAN: crear, aportar (gasta dinero en mano) y ver rankings
   const clan = await call('POST', '/clans', { token: movil, body: { name: 'Sistema FC', tag: 'SYS' } });
   ok(clan.status === 201, '10. clan creado');
+  // El dinero antes de aportar NO es un valor fijo: la misión diaria reclamada arriba puede haber
+  // pagado € (según qué id de "servir" toque hoy por fecha UTC). Se mide el dinero REAL previo y
+  // se comprueba el DELTA exacto — así el test es determinista cualquier día.
+  const dineroPreAporte = (await call('GET', '/save', { token: movil })).data.state.dinero;
   const aporte = await call('POST', '/clans/aportar', { token: movil, body: { cantidad: 1000 } });
-  ok(aporte.status === 200 && aporte.data.state.dinero === 2000 && aporte.data.objetivo.progreso === 1000,
-    '11. aporte al bote: cobrado del dinero en mano y sumado al progreso del clan');
+  ok(aporte.status === 200 && aporte.data.state.dinero === dineroPreAporte - 1000 && aporte.data.objetivo.progreso === 1000,
+    '11. aporte al bote: cobrado del dinero en mano (delta exacto) y sumado al progreso del clan');
   const lbInd = await call('GET', '/leaderboard/me', { token: movil });
   const lbClan = await call('GET', '/clans-leaderboard?periodo=temporada');
   ok(lbInd.data.world.rank === 1 && lbClan.data.tabla[0].tag === 'SYS',
@@ -114,7 +118,7 @@ try {
   const st = final.data.state;
   ok(st.mapa && st.mapa.bares[3].x === 23, '15. el mapa editado sobrevive al reinicio (bar movido en su sitio)');
   ok(st.pase && st.pase.xp === 50 && st.pase.reclamados.includes('0f'), '16. el pase conserva XP (10+40) y reclamos');
-  ok(JSON.stringify(st.bares[0].n) === JSON.stringify([2, 6, 4, 0, 0, 0, 0]) && st.dinero === 2000,
+  ok(JSON.stringify(st.bares[0].n) === JSON.stringify([2, 6, 4, 0, 0, 0, 0]) && st.dinero === dineroPreAporte - 1000,
     '17. niveles y dinero exactos tras todo el viaje (el aporte sigue cobrado)');
   ok(st.misiones.reclamadasDiarias.includes(idServir) && st.gemas >= 15,
     '18. misión reclamada recordada y gemas (recompensas + pase) presentes');
