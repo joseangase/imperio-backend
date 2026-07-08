@@ -146,3 +146,28 @@ autoridad y sus pruebas (verificadas en rojo/verde durante el desarrollo):
 - **Sin hallazgos nuevos** de severidad. Siguen ABIERTOS de la 1ª ronda (decisión tuya):
   caducidad de tokens (MEDIA), trade-off del merge generoso (MEDIA-BAJA), enumeración por
   /register (BAJA), CORS de producción (BAJA), shadow→enforce (INFO).
+
+---
+
+# TERCERA RONDA (2026-07-07) — 2 ramas nuevas, ya TODAS integradas
+
+**Tag de respaldo `pre-integracion-3`** = la `integracion` de la 2ª ronda. Main sigue intacto
+bajo `pre-integracion`. Se integran las 2 últimas ramas de la cadena, en orden de ascendencia
+(verificado): **sonido-juice → bienvenida**. Con esto `integracion` contiene **las 13
+features**.
+
+| # | Merge | Suite tras el merge |
+|---|---|---|
+| 1 | `feature/sonido-juice` (audio por síntesis, juice visual, registro central) | ⚠️ rojo transitorio (ver nota) |
+| 2 | `feature/bienvenida` (regreso del idle + fix del flake) | ✅ 17 bloques en verde |
+
+**Nota del rojo transitorio (honestidad):** tras merge 1, `sistema.mjs` salió en rojo — NO por
+la integración, sino por un flake PREEXISTENTE dependiente de fecha (la misión diaria "servir"
+paga € algunos días UTC, inflando el `dinero` que la aserción fijaba a 2000). Ese flake ya
+estaba latente en `integracion` desde la 2ª ronda; su corrección determinista (aporte medido
+por DELTA) se hizo en `feature/bienvenida`, así que el merge 2 lo trae y deja la suite verde.
+Cero conflictos en ambos merges (cadena lineal).
+
+**Estado final:** las 13 features integradas, `npm run smoke` en VERDE (17 bloques), flags en
+valor seguro (`shadow` / muro `false` / eventos caducados / `.env` fuera del repo). Todo en
+GitHub (main + 13 ramas + `integracion` + tags de respaldo). Main sin tocar — lo promueves tú.
