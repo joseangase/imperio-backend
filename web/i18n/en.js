@@ -79,6 +79,7 @@ window.IDIOMAS.en = {
     volumen: 'Volume',
     activar2: 'On',
     desactivar: 'Off',
+    resumenVuelta: '📋 Welcome-back summary',
   },
   notificaciones: {
     boteLlenoTitulo: '🍺 Your tank is full!',
@@ -278,6 +279,17 @@ window.IDIOMAS.en = {
     titulo: 'Welcome back!',
     info: 'While you were away, your bars kept producing (max. 10h accumulated; check in daily so you don\'t lose production).',
     hasGanado: 'You earned',
+    ir: 'Go',
+    lineas: {
+      offline: () => 'Earned while you were away 💤',
+      offlineTope: () => '🔝 Time cap reached! Earned offline',
+      candidatos: (n) => `New candidates to hire (${n})`,
+      misiones: (n) => `${n} daily ${n === 1 ? 'mission' : 'missions'} ready to claim`,
+      diario: () => 'Your daily reward is waiting',
+      evento: (nom) => nom ? `Active event: ${nom}` : 'There\'s an active event',
+      clan: (pct) => `Your clan's pot is at ${pct}% of the goal`,
+      punta: (min) => `Rush hour in ~${min} min`,
+    },
   },
   compartir: {
     invitar: 'Build your bar empire with me!',

@@ -12,13 +12,17 @@
   'use strict';
 
   const CLAVE = 'imperio_ajustes';
-  const PREFS_DEFECTO = { audioVol: 0.6, efectos: true, musica: false };
+  // Este objeto es la bolsa de PREFERENCIAS del jugador (state.ajustes): audio + otras opciones
+  // de presentación como `sinBienvenida` (no mostrar el resumen de vuelta). Todo se sincroniza
+  // igual (localStorage + state.ajustes con fusión por ts).
+  const PREFS_DEFECTO = { audioVol: 0.6, efectos: true, musica: false, sinBienvenida: false };
   let prefs = cargarPrefs();
   function cargarPrefs() {
     try { const p = JSON.parse(localStorage.getItem(CLAVE) || '{}');
       return { audioVol: clamp(p.audioVol, 0, 1, PREFS_DEFECTO.audioVol),
         efectos: p.efectos !== undefined ? !!p.efectos : PREFS_DEFECTO.efectos,
-        musica: p.musica !== undefined ? !!p.musica : PREFS_DEFECTO.musica }; }
+        musica: p.musica !== undefined ? !!p.musica : PREFS_DEFECTO.musica,
+        sinBienvenida: p.sinBienvenida !== undefined ? !!p.sinBienvenida : PREFS_DEFECTO.sinBienvenida }; }
     catch { return { ...PREFS_DEFECTO }; }
   }
   function clamp(n, a, b, def) { n = Number(n); return Number.isFinite(n) ? Math.min(b, Math.max(a, n)) : def; }
@@ -135,12 +139,14 @@
     setVolumen(v) { prefs.audioVol = clamp(v, 0, 1, prefs.audioVol); if (master) master.gain.value = prefs.audioVol; guardarPrefs(); },
     setEfectos(on) { prefs.efectos = !!on; guardarPrefs(); },
     setMusica(on) { prefs.musica = !!on; guardarPrefs(); if (ctx) { on ? arrancarMusica() : pararMusica(); } },
+    setBienvenida(mostrar) { prefs.sinBienvenida = !mostrar; guardarPrefs(); }, // mostrar=true → sinBienvenida=false
     // Sincronización con state.ajustes (ts-merge en el backend): adoptar lo que llegue del guardado.
     adoptar(ajustes) {
       if (!ajustes || typeof ajustes !== 'object') return;
       prefs = { audioVol: clamp(ajustes.audioVol, 0, 1, prefs.audioVol),
         efectos: ajustes.efectos !== undefined ? !!ajustes.efectos : prefs.efectos,
-        musica: ajustes.musica !== undefined ? !!ajustes.musica : prefs.musica };
+        musica: ajustes.musica !== undefined ? !!ajustes.musica : prefs.musica,
+        sinBienvenida: ajustes.sinBienvenida !== undefined ? !!ajustes.sinBienvenida : prefs.sinBienvenida };
       guardarPrefs();
       if (master) master.gain.value = prefs.audioVol;
       if (ctx) { if (prefs.musica && !musica) arrancarMusica(); if (!prefs.musica && musica) pararMusica(); }
